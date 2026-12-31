@@ -1,0 +1,3296 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>幸運抽號機</title>
+  <!-- 載入 Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- 載入 Google Fonts: Noto Sans TC 與 Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans TC"', 'Inter', 'sans-serif'],
+            num: ['Inter', '"Noto Sans TC"', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    /* 自訂捲軸 */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+    /* 分頁淡入轉場 */
+    @keyframes tabFadeIn {
+      0% { opacity: 0; transform: translateY(8px); }
+      100% { opacity: 1; transform: translateY(0); }
+    }
+    .tab-panel-active {
+      animation: tabFadeIn 0.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    /* 抽中號碼彈跳放大動畫 */
+    @keyframes popIn {
+      0% { opacity: 0; transform: scale(0.75) translateY(10px); }
+      65% { transform: scale(1.05) translateY(-2px); }
+      100% { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    .animate-pop {
+      animation: popIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    /* 鎖定光暈閃爍 */
+    @keyframes lockGlow {
+      0% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.65); transform: scale(1.04); }
+      100% { box-shadow: 0 10px 25px -5px rgba(99, 102, 241, 0.25); transform: scale(1); }
+    }
+    .animate-lock-glow {
+      animation: lockGlow 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    /* 高速跳號微光模糊 */
+    .rolling-blur {
+      filter: blur(0.45px);
+      opacity: 0.92;
+    }
+
+    /* 老虎機滾輪視窗與條帶 */
+    .slot-window {
+      overflow: hidden;
+      position: relative;
+      mask-image: linear-gradient(to bottom, transparent 0%, black 16%, black 84%, transparent 100%);
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 16%, black 84%, transparent 100%);
+    }
+    .slot-strip {
+      display: flex;
+      flex-direction: column;
+      will-change: transform;
+    }
+
+    /* 3D 翻牌與洗牌抖動 */
+    .flip-perspective { perspective: 900px; }
+    .flip-inner {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transform-style: preserve-3d;
+      transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .flip-inner.is-flipped { transform: rotateY(180deg); }
+    .flip-face {
+      position: absolute;
+      inset: 0;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border-radius: 1rem;
+    }
+    .flip-front { transform: rotateY(180deg); }
+
+    @keyframes shuffleShake {
+      0%, 100% { transform: translateX(0) rotate(0deg); }
+      20% { transform: translateX(-4px) rotate(-2deg); }
+      40% { transform: translateX(4px) rotate(2deg); }
+      60% { transform: translateX(-3px) rotate(-1.5deg); }
+      80% { transform: translateX(3px) rotate(1.5deg); }
+    }
+    .animate-shuffle { animation: shuffleShake 0.45s ease-in-out infinite; }
+
+    /* 互動式號碼池格子 */
+    .pool-cell { transition: all 0.14s ease; user-select: none; }
+    .pool-cell:active { transform: scale(0.92); }
+
+    /* 快捷鍵觸發按鈕按壓動態 */
+    @keyframes btnKeyPress {
+      0% { transform: scale(1); }
+      40% { transform: scale(0.96); filter: brightness(0.93); box-shadow: 0 0 0 6px rgba(99, 102, 241, 0.3); }
+      100% { transform: scale(1); }
+    }
+    .btn-key-pressed { animation: btnKeyPress 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+
+    /* 透明背景棋盤格（用於快選色票與透明預覽） */
+    .bg-checkerboard {
+      background-image:
+        linear-gradient(45deg, #e2e8f0 25%, transparent 25%),
+        linear-gradient(-45deg, #e2e8f0 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #e2e8f0 75%),
+        linear-gradient(-45deg, transparent 75%, #e2e8f0 75%);
+      background-size: 12px 12px;
+      background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+    }
+
+    /* 獨立放大顯示模式（置中 + 比例縮放） */
+    body.is-stage-expanded {
+      overflow: hidden;
+    }
+    body.is-stage-expanded header,
+    body.is-stage-expanded #stageTopBar {
+      display: none !important;
+    }
+    body.is-stage-expanded #confettiCanvas {
+      z-index: 10010 !important;
+    }
+    .stage-expanded {
+      position: fixed !important;
+      top: 0 !important;
+      right: 0 !important;
+      bottom: 0 !important;
+      left: 0 !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      margin: 0 !important;
+      padding: 88px 24px 32px !important;
+      box-sizing: border-box !important;
+      display: grid !important;
+      place-items: center !important;
+      overflow: auto !important;
+      z-index: 9999 !important;
+      background: rgba(15, 23, 42, 0.92) !important;
+      backdrop-filter: blur(8px) !important;
+    }
+    #stageZoomBar {
+      display: none;
+    }
+    .stage-expanded #stageZoomBar {
+      display: flex !important;
+      position: fixed !important;
+      top: 16px !important;
+      left: 50% !important;
+      transform: translateX(-50%) !important;
+      z-index: 10000 !important;
+      margin: 0 !important;
+      width: max-content !important;
+      max-width: calc(100vw - 32px) !important;
+    }
+    .stage-expanded #stageZoomBar.is-custom-pos {
+      transform: none !important;
+    }
+    .stage-expanded #stageZoomBar.is-toolbar-hidden {
+      display: none !important;
+    }
+    #stageToolbarRestoreBtn {
+      display: none;
+    }
+    .stage-expanded #stageToolbarRestoreBtn.is-visible {
+      display: inline-flex !important;
+      position: fixed !important;
+      right: 16px !important;
+      bottom: 16px !important;
+      z-index: 10001 !important;
+    }
+    #stageZoomDragHandle {
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+    }
+    #stageZoomDragHandle:active {
+      cursor: grabbing;
+    }
+    .stage-expanded #stageScalableContent {
+      width: 100% !important;
+      max-width: 1500px !important;
+      margin: 0 auto !important;
+      transform: scale(var(--stage-scale, 1));
+      transform-origin: center center !important;
+      transition: transform 0.15s ease;
+      box-shadow: 0 25px 60px -15px rgba(30, 27, 75, 0.28);
+    }
+    .stage-expanded #btnToggleStageExpand {
+      display: none;
+    }
+    .stage-expanded #resultStage {
+      min-height: max(360px, calc(100vh - 340px));
+    }
+
+    #resultStage { min-height: clamp(240px, calc(100vh - 392px), 720px); }
+
+    /* 版面：舞台在左、結果清單在右 */
+    @media (min-width: 1024px) {
+      #stageOverlay { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 1.5rem; align-items: start; }
+      .stage-expanded { grid-template-columns: minmax(0, 1500px) 200px !important; justify-content: center !important; }
+    }
+    #stageResultPanel { position: relative; z-index: 2; }
+    .stage-expanded #stageResultPanel { width: 100%; max-width: 920px; }
+    @keyframes slideInRight { from { opacity: 0; transform: translateX(40px); } to { opacity: 1; transform: translateX(0); } }
+    .history-new { animation: slideInRight 0.5s cubic-bezier(0.22, 1, 0.36, 1); background: #fef3c7; border-radius: 0.5rem; }
+
+    /* 抽籤中：旋轉聚光燈、星光、外框呼吸光 */
+    .stage-fx { position: absolute; inset: 0; pointer-events: none; overflow: hidden; opacity: 0; transition: opacity 0.35s; }
+    .stage-fx::before {
+      content: ''; position: absolute; left: 50%; top: 50%; width: 220vmax; height: 220vmax; margin: -110vmax 0 0 -110vmax;
+      background: repeating-conic-gradient(from 0deg, rgba(165, 180, 252, 0.18) 0deg 8deg, transparent 8deg 24deg);
+    }
+    .stage-fx::after {
+      content: ''; position: absolute; inset: 0;
+      background-image: radial-gradient(2px 2px at 20% 30%, #fff, transparent), radial-gradient(2px 2px at 70% 20%, #fde68a, transparent),
+        radial-gradient(3px 3px at 85% 65%, #fff, transparent), radial-gradient(2px 2px at 35% 80%, #f9a8d4, transparent),
+        radial-gradient(2px 2px at 55% 55%, #a5f3fc, transparent);
+      background-size: 160px 140px;
+    }
+    #resultStage.is-drawing .stage-fx { opacity: 1; }
+    #resultStage.is-drawing .stage-fx::before { animation: spin 5s linear infinite; }
+    #resultStage.is-drawing .stage-fx::after { animation: twinkle 0.6s ease-in-out infinite alternate; }
+    #resultStage.is-drawing { animation: stagePulse 0.7s ease-in-out infinite alternate; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes twinkle { from { opacity: 0.2; } to { opacity: 1; } }
+    @keyframes stagePulse { from { box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.5), 0 0 18px rgba(129, 140, 248, 0.35); } to { box-shadow: 0 0 0 4px rgba(244, 114, 182, 0.8), 0 0 48px rgba(244, 114, 182, 0.65); } }
+
+    /* 開獎瞬間：閃光、衝擊波、震動、號碼金光 */
+    .reveal-flash, .reveal-ring { position: absolute; pointer-events: none; }
+    .reveal-flash { inset: 0; z-index: 20; background: radial-gradient(circle, #fff 0%, rgba(253, 230, 138, 0.7) 35%, transparent 75%); animation: flash 0.6s ease-out forwards; }
+    .reveal-ring { left: 50%; top: 50%; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 9999px; border: 6px solid #fde68a; z-index: 5; animation: ring 0.9s ease-out forwards; }
+    @keyframes flash { from { opacity: 1; } to { opacity: 0; } }
+    @keyframes ring { from { transform: scale(0.3); opacity: 1; } to { transform: scale(7); opacity: 0; } }
+    .stage-shake { animation: shuffleShake 0.4s ease-in-out !important; }
+    @keyframes goldGlow { 0%, 100% { text-shadow: 0 0 0 transparent; } 50% { text-shadow: 0 0 22px #fbbf24, 0 0 44px #f472b6; } }
+    .animate-pop .font-num.font-black { animation: goldGlow 0.9s ease-in-out 3; }
+
+    /* 各模式加強 */
+    /* 滾輪圓筒陰影與中央中獎線 */
+    .slot-window::after {
+      content: ''; position: absolute; inset: 0; pointer-events: none;
+      background: linear-gradient(to bottom, rgba(30, 27, 75, 0.55) 0%, rgba(30, 27, 75, 0.08) 28%, transparent 50%, rgba(30, 27, 75, 0.08) 72%, rgba(30, 27, 75, 0.55) 100%);
+    }
+    .slot-payline { position: absolute; left: 4px; right: 4px; top: 50%; height: 16px; margin-top: -8px; pointer-events: none; background: linear-gradient(#f43f5e, #f43f5e) left / 12px 100% no-repeat, linear-gradient(#f43f5e, #f43f5e) right / 12px 100% no-repeat; clip-path: polygon(0 0, 12px 50%, 0 100%, 0 0, 100% 0, calc(100% - 12px) 50%, 100% 100%, 100% 0); }
+    /* 拉霸機機身、跑馬燈、拉桿 */
+    .slot-machine { display: flex; align-items: center; justify-content: center; max-width: 100%; }
+    .slot-cabinet {
+      min-width: 0; padding: 8px 14px 14px; border-radius: 28px 28px 18px 18px; border: 4px solid #fbbf24;
+      background: linear-gradient(160deg, #e11d48, #9f1239 55%, #4c0519);
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35), 0 18px 40px rgba(0, 0, 0, 0.45);
+    }
+    .slot-marquee { text-align: center; color: #fde68a; font-weight: 900; font-size: 13px; letter-spacing: 0.3em; text-shadow: 0 0 10px #f59e0b; }
+    .slot-bulbs { display: flex; justify-content: space-between; gap: 6px; padding: 5px 4px; }
+    .slot-bulbs i { width: 7px; height: 7px; border-radius: 9999px; background: #fef9c3; box-shadow: 0 0 8px #fde047; animation: bulbBlink 0.5s steps(1) infinite; }
+    .slot-bulbs i:nth-child(even) { animation-delay: -0.25s; }
+    @keyframes bulbBlink { 50% { background: #92400e; box-shadow: none; } }
+    .slot-machine.is-won .slot-bulbs i { animation-duration: 0.18s; }
+    .slot-machine.is-won .slot-bulbs i:nth-child(even) { animation-delay: -0.09s; }
+    .slot-reels { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 10px; border-radius: 16px; background: #1e1b4b; box-shadow: inset 0 6px 14px rgba(0, 0, 0, 0.6); }
+    .slot-window.is-teasing { box-shadow: 0 0 0 4px #fde047, 0 0 28px #facc15; }
+    .slot-cabinet.is-nudged { animation: slotNudge 0.16s ease-out; }
+    @keyframes slotNudge { 40% { transform: translateY(5px); } }
+    .slot-lever { position: relative; flex-shrink: 0; width: 40px; height: 150px; }
+    .slot-lever::after { content: ''; position: absolute; left: -2px; bottom: 0; width: 24px; height: 44px; border-radius: 0 12px 12px 0; background: linear-gradient(#fcd34d, #b45309); }
+    .slot-lever-rod { position: absolute; z-index: 1; left: 13px; bottom: 24px; width: 9px; height: 105px; border-radius: 9px; background: linear-gradient(90deg, #94a3b8, #f8fafc, #64748b); }
+    .slot-lever-rod::before { content: ''; position: absolute; left: 50%; top: -15px; width: 30px; height: 30px; margin-left: -15px; border-radius: 9999px; background: radial-gradient(circle at 32% 28%, #fecaca, #ef4444 40%, #7f1d1d); box-shadow: 0 4px 8px rgba(0, 0, 0, 0.4); }
+    .slot-lever.is-pulled .slot-lever-rod { animation: leverPull 0.7s ease-in-out; }
+    @keyframes leverPull { 35%, 50% { height: 18px; } 80% { height: 112px; } }
+    @media (prefers-reduced-motion: reduce) {
+      .slot-bulbs i, .slot-cabinet.is-nudged, .slot-lever.is-pulled .slot-lever-rod { animation: none !important; }
+    }
+
+    .slot-column { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .result-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+    .slot-column.is-marked .slot-window { box-shadow: 0 0 0 4px #f43f5e; }
+    .slot-column.is-marked .slot-strip { text-decoration: line-through; filter: grayscale(1) opacity(0.5); }
+
+    /* 彩球抽獎：抽獎鼓與中獎球重疊，寬高隨中獎球數量撐開 */
+    .ball-stage { display: grid; place-items: center; width: fit-content; max-width: 100%; }
+    .ball-stage > * { grid-area: 1 / 1; }
+    .ball-winners { position: relative; z-index: 1; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+    .ball-winners .result-column { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .ball-winners .result-actions { min-height: 28px; }
+    .result-column.is-marked .winner-ball { filter: grayscale(1) opacity(0.55); text-decoration: line-through; box-shadow: 0 0 0 4px #f43f5e; }
+
+    .flip-inner { transition-duration: 0.8s; }
+    .flip-inner.is-flipped { transform: rotateY(900deg); }
+    .winner-ball {
+      visibility: hidden; position: relative; width: var(--ball); height: var(--ball); border-radius: 9999px; display: flex; align-items: center; justify-content: center;
+      font-size: calc(var(--ball) * 0.4); font-weight: 900; color: #78350f; border: 4px solid #fff;
+      background: radial-gradient(circle at 32% 28%, #fff 0%, #fde68a 22%, #fbbf24 62%, #b45309 100%);
+      box-shadow: inset -8px -12px 24px rgba(120, 53, 15, 0.35), 0 0 36px #fbbf24;
+    }
+    .ball-machine { display: flex; flex-direction: column; align-items: center; transition: opacity 0.8s 0.3s; }
+    .ball-machine.is-dimmed { opacity: 0.4; }
+    .ball-chute { width: 62px; height: 30px; margin-bottom: -5px; border-radius: 12px 12px 0 0; border: 4px solid #cbd5e1; border-bottom: 0; background: rgba(255, 255, 255, 0.15); }
+    .ball-globe { position: relative; width: 320px; height: 320px; border-radius: 9999px; overflow: hidden; border: 5px solid #cbd5e1; box-sizing: content-box; background: radial-gradient(circle at 50% 40%, rgba(255, 255, 255, 0.06), rgba(165, 180, 252, 0.22)); }
+    .ball-globe canvas { width: 100%; height: 100%; display: block; }
+    .ball-globe::after { content: ''; position: absolute; inset: 0; border-radius: 9999px; background: radial-gradient(ellipse 34% 18% at 30% 17%, rgba(255, 255, 255, 0.55), transparent 70%), radial-gradient(circle, transparent 62%, rgba(199, 210, 254, 0.35) 100%); }
+    .ball-base { width: 230px; margin-top: -14px; position: relative; padding: 18px 0 12px; text-align: center; font-weight: 900; letter-spacing: 0.3em; font-size: 13px; color: #fde68a; background: linear-gradient(#e11d48, #4c0519); clip-path: polygon(12% 0, 88% 0, 100% 100%, 0 100%); }
+    @media (prefers-reduced-motion: reduce) {
+      .reveal-flash, .reveal-ring { display: none; }
+      .stage-shake, #resultStage.is-drawing .stage-fx::before { animation: none !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen flex flex-col">
+
+  <!-- 彩紙特效 Canvas -->
+  <canvas id="confettiCanvas" class="fixed inset-0 w-full h-full pointer-events-none z-50"></canvas>
+
+  <!-- Toast 訊息提示容器 -->
+  <div id="toastContainer" class="fixed top-4 right-4 z-[10020] flex flex-col gap-2 max-w-xs w-full pointer-events-none"></div>
+
+  <!-- 頂部導覽列 -->
+  <header class="bg-white/95 backdrop-blur-md border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="h-16 flex items-center justify-between gap-4">
+        <!-- 左側：公司 Logo（零白邊、預設底色 #5F22A4，無任何設定提示文字或 title）+ 標題 -->
+        <button id="btnHeaderLogoJump" type="button" class="flex items-center gap-3 text-left shrink-0 focus:outline-none">
+          <div id="headerLogoContainer" class="w-16 h-10 p-0 rounded-xl overflow-hidden flex items-center justify-center shrink-0 shadow-sm" style="background-color: #5F22A4;">
+            <img id="headerCustomLogo" src="" alt="幸運抽號機" class="w-full h-full object-contain" />
+          </div>
+          <span class="text-base sm:text-lg font-bold tracking-tight text-slate-900">幸運抽號機</span>
+        </button>
+
+        <!-- 中間：三個獨立分頁切換（桌機版） -->
+        <nav class="hidden md:flex items-center gap-1 p-1 rounded-2xl bg-slate-100 border border-slate-200/80" aria-label="主要分頁">
+          <button type="button" data-tab="stage" class="tab-btn px-4 py-2 rounded-xl text-sm font-bold transition-all flex items-center gap-1.5">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
+            抽籤舞台
+          </button>
+          <button type="button" data-tab="settings" class="tab-btn px-4 py-2 rounded-xl text-sm font-bold transition-all flex items-center gap-1.5">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+            號碼池與設定
+          </button>
+          <button type="button" data-tab="history" class="tab-btn px-4 py-2 rounded-xl text-sm font-bold transition-all flex items-center gap-1.5">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+            抽籤紀錄
+            <span id="navHistoryBadge" class="ml-0.5 text-[11px] font-num px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-700">0</span>
+          </button>
+        </nav>
+
+        <!-- 右側：音效開關按鈕 -->
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="btnToggleSound" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors">
+            <span id="soundIconOn">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-indigo-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" /></svg>
+            </span>
+            <span id="soundIconOff" class="hidden">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" /><path stroke-linecap="round" stroke-linejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" /></svg>
+            </span>
+            <span class="hidden sm:inline" id="soundLabel">音效開</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 手機版三個獨立分頁切換列 -->
+      <nav class="flex md:hidden items-center gap-1.5 pb-3" aria-label="手機版主要分頁">
+        <button type="button" data-tab="stage" class="tab-btn flex-1 py-2 px-2 rounded-xl text-xs font-bold transition-all text-center">抽籤舞台</button>
+        <button type="button" data-tab="settings" class="tab-btn flex-1 py-2 px-2 rounded-xl text-xs font-bold transition-all text-center">號碼池與設定</button>
+        <button type="button" data-tab="history" class="tab-btn flex-1 py-2 px-2 rounded-xl text-xs font-bold transition-all text-center">抽籤紀錄</button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- 主內容區域 -->
+  <main class="flex-1 max-w-[1800px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+
+    <!-- =================================================================== -->
+    <!-- 分頁一：抽籤舞台 (Stage)                                            -->
+    <!-- =================================================================== -->
+    <div id="tab-stage" class="tab-panel tab-panel-active space-y-6">
+
+      <!-- 即時狀態統計列 + 抽籤動畫模式切換 -->
+      <div id="stageTopBar" class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="flex flex-wrap items-center gap-2.5">
+          <div class="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white border border-slate-200 shadow-sm">
+            <span class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+            <span class="text-xs font-semibold text-slate-600">總號碼</span>
+            <span id="stageStatTotal" class="text-sm font-num font-black text-slate-800">50</span>
+          </div>
+          <div class="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white border border-emerald-200 shadow-sm">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+            <span class="text-xs font-semibold text-slate-600">可抽取</span>
+            <span id="stageStatAvailable" class="text-sm font-num font-black text-emerald-700">50</span>
+          </div>
+          <div class="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white border border-amber-200 shadow-sm">
+            <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+            <span class="text-xs font-semibold text-slate-600">已抽出</span>
+            <span id="stageStatDrawn" class="text-sm font-num font-black text-amber-700">0</span>
+          </div>
+          <div class="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white border border-rose-200 shadow-sm">
+            <span class="w-2.5 h-2.5 rounded-full bg-rose-400"></span>
+            <span class="text-xs font-semibold text-slate-600">手動排除</span>
+            <span id="stageStatExcluded" class="text-sm font-num font-black text-rose-700">0</span>
+          </div>
+        </div>
+
+        <!-- 動畫模式切換 -->
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs font-semibold text-slate-500">動畫模式：</span>
+          <div class="inline-flex p-1 rounded-xl bg-white border border-slate-200 shadow-sm" role="group" aria-label="抽籤動畫模式">
+            <button type="button" data-anim="slot" class="anim-mode-btn px-3 py-1.5 rounded-lg text-xs font-bold transition-all">🎰 老虎機滾輪</button>
+            <button type="button" data-anim="flip" class="anim-mode-btn px-3 py-1.5 rounded-lg text-xs font-bold transition-all">🃏 3D 翻牌</button>
+            <button type="button" data-anim="rapid" class="anim-mode-btn px-3 py-1.5 rounded-lg text-xs font-bold transition-all">⚡ 高速跳號</button>
+            <button type="button" data-anim="balls" class="anim-mode-btn px-3 py-1.5 rounded-lg text-xs font-bold transition-all">🎱 彩球抽獎</button>
+          </div>
+        </div>
+      </div>
+
+      <label class="flex items-center gap-3 text-xs font-semibold text-slate-600">
+        <span class="shrink-0">動畫時間</span>
+        <input id="inputDuration" type="range" min="1" max="15" step="0.5" value="2" class="w-full max-w-xs accent-indigo-600" />
+        <span id="durationValue" class="shrink-0 font-num font-bold text-indigo-700">2 秒</span>
+      </label>
+
+      <!-- 主抽籤舞台覆蓋容器（放大模式時滿版置中，控制列不受縮放影響） -->
+      <div id="stageOverlay">
+        <!-- 放大模式專屬：獨立固定漂浮縮放控制列（支援拖曳與隱藏） -->
+        <div id="stageZoomBar" class="fixed top-4 left-1/2 -translate-x-1/2 z-[60] items-center gap-1.5 sm:gap-2 px-3 py-2 rounded-2xl bg-white/90 backdrop-blur-md border border-slate-200/90 shadow-xl shadow-slate-900/10 max-w-[95vw] flex-wrap justify-center">
+          <div id="stageZoomDragHandle" title="拖曳調整位置（雙擊置中）" class="px-1.5 py-1 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors flex items-center justify-center shrink-0">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+              <circle cx="9" cy="6" r="1.6" />
+              <circle cx="15" cy="6" r="1.6" />
+              <circle cx="9" cy="12" r="1.6" />
+              <circle cx="15" cy="12" r="1.6" />
+              <circle cx="9" cy="18" r="1.6" />
+              <circle cx="15" cy="18" r="1.6" />
+            </svg>
+          </div>
+          <div class="w-px h-5 bg-slate-200 mx-0.5 hidden sm:block"></div>
+          <button id="btnStageZoomOut" type="button" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 font-bold text-base flex items-center justify-center transition-colors active:scale-95">−</button>
+          <input id="inputStageZoom" type="range" min="50" max="200" step="5" value="100" aria-label="放大模式比例縮放" class="w-24 sm:w-36 h-2 rounded-lg bg-slate-200 accent-indigo-600 cursor-pointer" />
+          <span id="stageZoomValue" class="w-12 text-center text-xs font-num font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-lg py-1">100%</span>
+          <button id="btnStageZoomIn" type="button" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 font-bold text-base flex items-center justify-center transition-colors active:scale-95">＋</button>
+          <div class="w-px h-5 bg-slate-200 mx-0.5 hidden sm:block"></div>
+          <button id="btnStageZoomReset" type="button" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors whitespace-nowrap active:scale-95">重設 100%</button>
+          <button id="btnStageZoomHide" type="button" title="隱藏工具列" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors whitespace-nowrap active:scale-95">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+            </svg>
+            <span class="hidden sm:inline">隱藏工具列</span>
+          </button>
+          <button id="btnStageZoomExit" type="button" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors whitespace-nowrap active:scale-95">結束放大 (ESC)</button>
+        </div>
+
+        <!-- 隱藏工具列時於右下角顯示的低調還原按鈕 -->
+        <button id="stageToolbarRestoreBtn" type="button" class="items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/60 hover:bg-slate-900/90 text-white/90 text-xs font-semibold backdrop-blur-md border border-white/15 shadow-lg transition-all active:scale-95">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+          </svg>
+          <span>顯示工具列</span>
+        </button>
+
+        <!-- 可縮放的舞台內部主體 -->
+        <section id="stageScalableContent" class="bg-white rounded-3xl shadow-sm border border-slate-200 p-5 sm:p-8 lg:p-10 transition-all">
+          <!-- 舞台頂部工具列：放大顯示按鈕 -->
+          <div class="flex items-center justify-end mb-4">
+            <button id="btnToggleStageExpand" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-200 hover:text-indigo-700 text-slate-700 shadow-sm transition-all active:scale-95">
+              <svg id="expandIcon" xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+              </svg>
+              <span id="stageExpandLabel">放大顯示</span>
+            </button>
+          </div>
+
+          <!-- 防呆警告橫幅 -->
+          <div id="warningBanner" class="hidden mb-6 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm flex items-start gap-2.5">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-amber-500 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+            </svg>
+            <span id="warningText">可抽取的號碼數量不足</span>
+          </div>
+
+          <!-- 視覺化抽籤舞台 -->
+          <div id="resultStage" class="min-h-[300px] sm:min-h-[350px] rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 border border-indigo-900/50 p-6 sm:p-10 flex flex-col items-center justify-center mb-7 relative overflow-hidden shadow-inner">
+            <div class="pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-indigo-500/20 blur-3xl"></div>
+            <div class="pointer-events-none absolute -bottom-24 -right-24 w-72 h-72 rounded-full bg-violet-500/20 blur-3xl"></div>
+
+            <div class="stage-fx" aria-hidden="true"></div>
+
+            <!-- 待機狀態（含大型 Logo 容器，零白邊、預設底色 #5F22A4） -->
+            <div id="emptyResultState" class="relative z-10 text-center">
+              <div id="stageLogoContainer" class="w-56 h-20 p-0 mx-auto mb-5 rounded-2xl border border-white/15 flex items-center justify-center shadow-xl overflow-hidden" style="background-color: #5F22A4;">
+                <img id="stageCustomLogo" src="" alt="幸運抽號機" class="w-full h-full object-contain" />
+              </div>
+              <p class="text-white text-xl font-bold tracking-wide">準備好開獎了嗎？</p>
+              <p id="stageRangeInfo" class="text-sm text-indigo-200/80 mt-1.5">範圍：1–50 ｜ 單次抽取 1 號</p>
+            </div>
+
+            <!-- 動畫與結果卡片容器 -->
+            <div id="resultCards" class="hidden relative z-10 w-full flex flex-wrap items-center justify-center gap-4 sm:gap-6"></div>
+          </div>
+
+          <!-- 操作按鈕群（絕不顯示任何鍵盤快捷鍵徽章或文字） -->
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            <button id="btnDraw" type="button" class="flex-1 py-4 px-8 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 active:scale-[0.98] text-white font-bold text-lg shadow-lg shadow-indigo-200 transition-all flex items-center justify-center gap-2.5 disabled:opacity-50 disabled:cursor-not-allowed">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+              <span>開始抽籤</span>
+            </button>
+
+            <button id="btnExcludeAndRedraw" type="button" class="hidden py-4 px-5 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold text-sm transition-all flex items-center justify-center gap-2 active:scale-[0.98]">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+              </svg>
+              <span id="btnExcludeRedrawText">排除勾選並重抽</span>
+            </button>
+
+            <button id="btnStageReturnAndRedraw" type="button" class="py-4 px-5 rounded-2xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 font-bold text-sm transition-all flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+              <span>全部加回並重抽</span>
+            </button>
+          </div>
+
+          <p id="redrawHint" class="hidden text-center text-xs text-slate-400 mt-4">
+            小提示：勾選號碼的排除核取方塊可執行「排除勾選並重抽」；點擊「<span class="text-amber-600 font-semibold">↩ 加回</span>」可放回可抽取池。
+          </p>
+        </section>
+
+        <!-- 右側抽籤結果清單 -->
+        <aside id="stageResultPanel" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-3 mt-6 lg:mt-0">
+          <h2 class="text-base font-bold text-slate-900 mb-3">抽籤結果清單</h2>
+          <ol id="stageHistoryList" class="divide-y divide-slate-100 max-h-[600px] overflow-y-auto"></ol>
+          <button id="btnClearStageHistory" type="button" class="hidden w-full mt-3 text-xs font-semibold px-3 py-2 rounded-lg text-rose-600 bg-rose-50 hover:bg-rose-100 transition-colors">清除清單</button>
+        </aside>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- 分頁二：號碼池與設定 (Settings & Pool)                              -->
+    <!-- =================================================================== -->
+    <div id="tab-settings" class="tab-panel hidden space-y-6 max-w-7xl mx-auto">
+
+      <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        <h2 class="text-base font-bold text-slate-900 mb-1">自訂音效</h2>
+        <p class="text-[11px] text-slate-400 mb-3">支援 MP3、WAV、OGG、M4A，單檔 5MB 以內。未上傳時使用內建音效。</p>
+        <div id="customSoundRows" class="space-y-2"></div>
+      </section>
+
+      <!-- 品牌 Logo 設定卡片（置於最上方） -->
+      <section id="logoSettingsCard" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6 transition-all">
+        <div class="flex items-center justify-between gap-2 mb-4">
+          <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <span class="w-2 h-5 bg-purple-600 rounded-full"></span>
+            品牌 Logo 設定
+          </h2>
+          <span id="logoStatusBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">預設圖示</span>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <!-- 左側：即時預覽框（零白邊、預設底色 #5F22A4） -->
+          <div class="lg:col-span-4 space-y-3">
+            <div id="previewLogoContainer" class="w-full h-36 p-0 rounded-2xl border border-slate-200 overflow-hidden flex items-center justify-center shadow-inner bg-checkerboard" style="background-color: #5F22A4;">
+              <img id="previewCustomLogo" src="" alt="Logo 預覽" class="w-full h-full object-contain" />
+            </div>
+            <div class="flex gap-2">
+              <input id="inputLogoFile" type="file" accept=".jpg,.jpeg,image/jpeg" class="hidden" />
+              <button id="btnUploadLogo" type="button" class="flex-1 py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-colors">
+                上傳 JPG 圖片
+              </button>
+              <button id="btnRestoreLogo" type="button" class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+                恢復預設圖示
+              </button>
+            </div>
+            <p class="text-[11px] text-slate-400">僅支援 .jpg / .jpeg 格式，檔案大小上限 2MB，自動儲存於瀏覽器。</p>
+          </div>
+
+          <!-- 右側：顯示模式、縮放滑桿與背景色號 -->
+          <div class="lg:col-span-8 space-y-5">
+            <!-- 顯示模式 -->
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <label class="text-xs font-bold text-slate-700">顯示模式</label>
+                <button id="btnResetLogoFit" type="button" class="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 transition-colors">重設尺寸</button>
+              </div>
+              <div class="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200 w-full sm:w-auto">
+                <button type="button" data-logo-fit="contain" class="logo-fit-btn flex-1 sm:flex-none px-4 py-2 rounded-lg text-xs font-bold transition-all">置中</button>
+                <button type="button" data-logo-fit="cover" class="logo-fit-btn flex-1 sm:flex-none px-4 py-2 rounded-lg text-xs font-bold transition-all">滿版</button>
+                <button type="button" data-logo-fit="scale" class="logo-fit-btn flex-1 sm:flex-none px-4 py-2 rounded-lg text-xs font-bold transition-all">放大縮小</button>
+              </div>
+            </div>
+
+            <!-- 縮放比例滑桿 -->
+            <div>
+              <div class="flex items-center justify-between mb-1.5">
+                <label for="inputLogoScale" class="text-xs font-bold text-slate-700">縮放比例</label>
+                <span id="logoScaleValue" class="text-xs font-num font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md">100%</span>
+              </div>
+              <input id="inputLogoScale" type="range" min="50" max="250" step="5" value="100" class="w-full h-2 rounded-lg bg-slate-200 accent-indigo-600 cursor-pointer" />
+              <div class="flex justify-between text-[10px] text-slate-400 font-num mt-1">
+                <span>50%</span>
+                <span>100%</span>
+                <span>150%</span>
+                <span>200%</span>
+                <span>250%</span>
+              </div>
+            </div>
+
+            <!-- 底圖背景色號 -->
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <label for="inputLogoBgHex" class="text-xs font-bold text-slate-700">底圖背景色號</label>
+                <span id="logoBgStatusLabel" class="text-[11px] font-num font-semibold text-slate-500">#5F22A4</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2.5">
+                <input id="inputLogoBgColor" type="color" value="#5f22a4" aria-label="背景色選擇器" class="w-10 h-10 p-0.5 rounded-lg border border-slate-200 bg-white cursor-pointer" />
+                <input id="inputLogoBgHex" type="text" value="#5F22A4" placeholder="留空為透明" maxlength="7" class="w-28 px-3 py-2 rounded-xl border border-slate-200 text-xs font-num font-bold uppercase text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button type="button" data-logo-bg="#5F22A4" title="預設紫 #5F22A4" class="logo-bg-swatch w-7 h-7 rounded-lg border border-slate-300 shadow-sm transition-transform active:scale-95" style="background-color: #5F22A4;"></button>
+                  <button type="button" data-logo-bg="transparent" title="透明背景" class="logo-bg-swatch w-7 h-7 rounded-lg border border-slate-300 shadow-sm bg-checkerboard transition-transform active:scale-95"></button>
+                  <button type="button" data-logo-bg="#FFFFFF" title="#FFFFFF" class="logo-bg-swatch w-7 h-7 rounded-lg border border-slate-300 shadow-sm bg-white transition-transform active:scale-95"></button>
+                  <button type="button" data-logo-bg="#000000" title="#000000" class="logo-bg-swatch w-7 h-7 rounded-lg border border-slate-300 shadow-sm bg-black transition-transform active:scale-95"></button>
+                  <button type="button" data-logo-bg="#0F172A" title="#0F172A" class="logo-bg-swatch w-7 h-7 rounded-lg border border-slate-300 shadow-sm transition-transform active:scale-95" style="background-color: #0F172A;"></button>
+                  <button type="button" data-logo-bg="#4F46E5" title="#4F46E5" class="logo-bg-swatch w-7 h-7 rounded-lg border border-slate-300 shadow-sm transition-transform active:scale-95" style="background-color: #4F46E5;"></button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 基本範圍設定 + 後臺鍵盤快捷鍵設定 -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- 基本設定 -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+              <span class="w-2 h-5 bg-indigo-600 rounded-full"></span>
+              抽取範圍與規則
+            </h2>
+            <span id="availableBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">可抽：50 號</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3 mb-4">
+            <div>
+              <label for="inputMin" class="block text-xs font-semibold text-slate-600 mb-1.5">最小值</label>
+              <input id="inputMin" type="number" value="1" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-num font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            </div>
+            <div>
+              <label for="inputMax" class="block text-xs font-semibold text-slate-600 mb-1.5">最大值</label>
+              <input id="inputMax" type="number" value="50" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-num font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            </div>
+          </div>
+
+          <div class="mb-4">
+            <label for="inputCount" class="block text-xs font-semibold text-slate-600 mb-1.5">單次抽取數量</label>
+            <div class="flex items-center gap-2">
+              <button id="btnCountMinus" type="button" class="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 font-bold text-slate-700 transition-colors">−</button>
+              <input id="inputCount" type="number" min="1" value="1" class="flex-1 text-center px-3 py-2 rounded-xl border border-slate-200 text-sm font-num font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <button id="btnCountPlus" type="button" class="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 font-bold text-slate-700 transition-colors">＋</button>
+            </div>
+          </div>
+
+          <label class="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+            <div>
+              <span class="block text-xs font-bold text-slate-800">允許重複抽取</span>
+              <span class="block text-[11px] text-slate-500">關閉時，抽中的號碼會移入「已抽出號碼池」</span>
+            </div>
+            <input id="toggleRepeat" type="checkbox" class="w-5 h-5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer" />
+          </label>
+        </section>
+
+        <!-- 後臺「鍵盤快捷鍵設定」卡片 -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-4">
+              <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                <span class="w-2 h-5 bg-amber-500 rounded-full"></span>
+                鍵盤快捷鍵設定
+              </h2>
+              <span id="hotkeyStatusBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">已啟用</span>
+            </div>
+
+            <label class="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer mb-4">
+              <div>
+                <span class="block text-xs font-bold text-slate-800">啟用鍵盤觸發抽籤</span>
+                <span class="block text-[11px] text-slate-500">設定僅於後臺管理，不顯示在抽籤舞台</span>
+              </div>
+              <input id="toggleHotkeyEnabled" type="checkbox" checked class="w-5 h-5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer" />
+            </label>
+
+            <div class="p-4 rounded-xl bg-indigo-50/70 border border-indigo-100 flex items-center justify-between mb-4">
+              <span class="text-xs font-semibold text-indigo-900">目前綁定按鍵</span>
+              <kbd id="hotkeyDisplay" class="px-3 py-1.5 rounded-lg bg-white border border-indigo-200 text-sm font-num font-black text-indigo-700 shadow-sm">F10</kbd>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex gap-2">
+              <button id="btnRecordHotkey" type="button" class="flex-1 py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-colors">
+                點擊後按下按鍵設定
+              </button>
+              <button id="btnResetHotkey" type="button" class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors whitespace-nowrap">
+                恢復預設（F10）
+              </button>
+              <button id="btnClearHotkey" type="button" class="py-2.5 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition-colors whitespace-nowrap">
+                清除快捷鍵
+              </button>
+            </div>
+            <p class="text-[11px] text-slate-400">支援單一按鍵或 Ctrl / Alt / Shift / Meta 組合鍵，錄製時按 Esc 可取消。</p>
+          </div>
+        </section>
+      </div>
+
+      <!-- 手動永久排除清單 + 已抽出號碼池 -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- 手動永久排除清單 -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+              <span class="w-2 h-5 bg-rose-500 rounded-full"></span>
+              手動永久排除清單
+            </h2>
+            <button id="btnClearExcluded" type="button" class="hidden text-xs font-semibold text-rose-600 hover:text-rose-800 transition-colors">清空全部</button>
+          </div>
+          <div class="flex gap-2 mb-3">
+            <textarea id="inputExclude" rows="2" placeholder="輸入要排除的號碼（支援逗號、空白或換行分隔）" class="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-rose-400 resize-none"></textarea>
+            <button id="btnAddExclude" type="button" class="px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shrink-0 transition-colors">新增排除</button>
+          </div>
+          <div id="excludedTags" class="min-h-[60px] p-3 rounded-xl bg-slate-50 border border-slate-100 flex flex-wrap gap-1.5 content-start"></div>
+        </section>
+
+        <!-- 已抽出號碼池 -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+              <span class="w-2 h-5 bg-amber-400 rounded-full"></span>
+              已抽出號碼池
+              <span id="drawnPoolCountBadge" class="text-xs font-num font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">0</span>
+            </h2>
+            <button id="btnReturnAllDrawn" type="button" disabled class="text-xs font-bold px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+              全部加回號碼池
+            </button>
+          </div>
+          <div id="drawnTags" class="min-h-[112px] p-3 rounded-xl bg-amber-50/40 border border-amber-100 flex flex-wrap gap-1.5 content-start"></div>
+        </section>
+      </div>
+
+      <!-- 互動式號碼池總覽 -->
+      <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <span class="w-2 h-5 bg-emerald-500 rounded-full"></span>
+            互動式號碼池
+            <span id="poolRangeLabel" class="text-xs font-medium text-slate-400">(1–50)</span>
+          </h2>
+          <div class="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-500">
+            <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-emerald-100 border border-emerald-300"></span>可抽取</span>
+            <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-amber-400 border border-amber-500"></span>已抽出</span>
+            <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-rose-50 border border-rose-300"></span>手動排除</span>
+          </div>
+        </div>
+        <p id="poolNotice" class="hidden text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3"></p>
+        <div id="numberPoolGrid" class="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-2 max-h-[380px] overflow-y-auto pr-1"></div>
+      </section>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- 分頁三：抽籤紀錄 (History)                                          -->
+    <!-- =================================================================== -->
+    <div id="tab-history" class="tab-panel hidden space-y-6 max-w-7xl mx-auto">
+      <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <span class="w-2 h-5 bg-emerald-500 rounded-full"></span>
+            抽籤紀錄
+            <span id="historyCount" class="text-xs font-medium text-slate-400">(0)</span>
+          </h2>
+          <button id="btnClearHistory" type="button" class="text-xs font-semibold px-3 py-1.5 rounded-lg text-rose-600 bg-rose-50 hover:bg-rose-100 transition-colors hidden">
+            清空紀錄
+          </button>
+        </div>
+
+        <div id="historyList" class="space-y-2.5 max-h-[560px] overflow-y-auto pr-1">
+          <div class="text-center py-12 text-sm text-slate-400">尚無抽籤紀錄，快到「抽籤舞台」開始抽籤吧！</div>
+        </div>
+      </section>
+    </div>
+
+  </main>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      // =======================================================================
+      // 1. 狀態與常數定義
+      // =======================================================================
+      const state = {
+        activeTab: 'stage',
+        animMode: 'slot',            // 'slot' | 'flip' | 'rapid'
+        soundEnabled: true,
+        min: 1,
+        max: 50,
+        count: 1,
+        allowRepeat: false,
+        drawn: new Set(),
+        excluded: new Set(),
+        lastResults: [],
+        markedForExclude: new Set(),
+        history: [],                 // [{ time, animLabel, numbers, note }]
+        isDrawing: false,
+      };
+
+      const ANIM_LABELS = {
+        slot: '老虎機滾輪',
+        flip: '3D 翻牌',
+        rapid: '高速跳號',
+        balls: '彩球抽獎',
+      };
+
+      const MAX_POOL_RENDER = 300;
+      const LOGO_STORAGE_KEY = 'lucky_drawer_custom_logo_v3';
+      const LOGO_FIT_STORAGE_KEY = 'lucky_drawer_logo_fit_v3';
+      const HOTKEY_STORAGE_KEY = 'lucky_drawer_hotkey_v3';
+      const STAGE_ZOOM_STORAGE_KEY = 'lucky_drawer_stage_zoom_v2';
+      const STAGE_TOOLBAR_POS_KEY = 'lucky_drawer_stage_toolbar_pos_v1';
+      const MAX_LOGO_SIZE_BYTES = 2 * 1024 * 1024;
+
+      const DEFAULT_LOGO_FIT = { mode: 'contain', scale: 100, bgColor: '#5F22A4' };
+      const DEFAULT_GENERIC_ICON = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+          <rect x="18" y="18" width="84" height="84" rx="20" fill="none" stroke="#FFFFFF" stroke-width="7"/>
+          <circle cx="42" cy="42" r="7" fill="#FFFFFF"/>
+          <circle cx="78" cy="42" r="7" fill="#FFFFFF"/>
+          <circle cx="60" cy="60" r="7" fill="#FFFFFF"/>
+          <circle cx="42" cy="78" r="7" fill="#FFFFFF"/>
+          <circle cx="78" cy="78" r="7" fill="#FFFFFF"/>
+        </svg>`
+      );
+
+      const DEFAULT_HOTKEY = {
+        enabled: true,
+        code: 'F10',
+        key: 'F10',
+        ctrl: false,
+        alt: false,
+        shift: false,
+        meta: false,
+        label: 'F10',
+      };
+
+      let logoFitConfig = { ...DEFAULT_LOGO_FIT };
+      let hasCustomLogo = false;
+      let hotkeyConfig = { ...DEFAULT_HOTKEY };
+      let isRecordingHotkey = false;
+      let isStageExpanded = false;
+      let stageZoomPercent = 100;
+      let isToolbarHidden = false;
+      let drawMs = 2000;
+      const stagePlaceholder = document.createComment('stage-overlay-placeholder');
+
+      // =======================================================================
+      // 2. DOM 元素快取（100% 對齊 HTML ID）
+      // =======================================================================
+      const el = {
+        confettiCanvas: document.getElementById('confettiCanvas'),
+        toastContainer: document.getElementById('toastContainer'),
+
+        // 頂部導覽列與分頁
+        btnHeaderLogoJump: document.getElementById('btnHeaderLogoJump'),
+        headerLogoContainer: document.getElementById('headerLogoContainer'),
+        headerCustomLogo: document.getElementById('headerCustomLogo'),
+        tabButtons: document.querySelectorAll('.tab-btn'),
+        tabPanels: {
+          stage: document.getElementById('tab-stage'),
+          settings: document.getElementById('tab-settings'),
+          history: document.getElementById('tab-history'),
+        },
+        navHistoryBadge: document.getElementById('navHistoryBadge'),
+        btnToggleSound: document.getElementById('btnToggleSound'),
+        soundIconOn: document.getElementById('soundIconOn'),
+        soundIconOff: document.getElementById('soundIconOff'),
+        soundLabel: document.getElementById('soundLabel'),
+
+        // 分頁一：抽籤舞台
+        stageStatTotal: document.getElementById('stageStatTotal'),
+        stageStatAvailable: document.getElementById('stageStatAvailable'),
+        stageStatDrawn: document.getElementById('stageStatDrawn'),
+        stageStatExcluded: document.getElementById('stageStatExcluded'),
+        animModeBtns: document.querySelectorAll('.anim-mode-btn'),
+
+        stageOverlay: document.getElementById('stageOverlay'),
+        stageZoomBar: document.getElementById('stageZoomBar'),
+        stageZoomDragHandle: document.getElementById('stageZoomDragHandle'),
+        btnStageZoomOut: document.getElementById('btnStageZoomOut'),
+        inputStageZoom: document.getElementById('inputStageZoom'),
+        stageZoomValue: document.getElementById('stageZoomValue'),
+        btnStageZoomIn: document.getElementById('btnStageZoomIn'),
+        btnStageZoomReset: document.getElementById('btnStageZoomReset'),
+        btnStageZoomHide: document.getElementById('btnStageZoomHide'),
+        stageToolbarRestoreBtn: document.getElementById('stageToolbarRestoreBtn'),
+        btnStageZoomExit: document.getElementById('btnStageZoomExit'),
+        stageScalableContent: document.getElementById('stageScalableContent'),
+        btnToggleStageExpand: document.getElementById('btnToggleStageExpand'),
+        stageExpandLabel: document.getElementById('stageExpandLabel'),
+
+        warningBanner: document.getElementById('warningBanner'),
+        warningText: document.getElementById('warningText'),
+        resultStage: document.getElementById('resultStage'),
+        emptyResultState: document.getElementById('emptyResultState'),
+        stageLogoContainer: document.getElementById('stageLogoContainer'),
+        stageCustomLogo: document.getElementById('stageCustomLogo'),
+        stageRangeInfo: document.getElementById('stageRangeInfo'),
+        resultCards: document.getElementById('resultCards'),
+
+        btnDraw: document.getElementById('btnDraw'),
+        btnExcludeAndRedraw: document.getElementById('btnExcludeAndRedraw'),
+        btnExcludeRedrawText: document.getElementById('btnExcludeRedrawText'),
+        btnStageReturnAndRedraw: document.getElementById('btnStageReturnAndRedraw'),
+        redrawHint: document.getElementById('redrawHint'),
+
+        // 分頁二：品牌 Logo 設定
+        logoSettingsCard: document.getElementById('logoSettingsCard'),
+        logoStatusBadge: document.getElementById('logoStatusBadge'),
+        previewLogoContainer: document.getElementById('previewLogoContainer'),
+        previewCustomLogo: document.getElementById('previewCustomLogo'),
+        inputLogoFile: document.getElementById('inputLogoFile'),
+        btnUploadLogo: document.getElementById('btnUploadLogo'),
+        btnRestoreLogo: document.getElementById('btnRestoreLogo'),
+        btnResetLogoFit: document.getElementById('btnResetLogoFit'),
+        logoFitBtns: document.querySelectorAll('.logo-fit-btn'),
+        inputLogoScale: document.getElementById('inputLogoScale'),
+        logoScaleValue: document.getElementById('logoScaleValue'),
+        inputLogoBgColor: document.getElementById('inputLogoBgColor'),
+        inputLogoBgHex: document.getElementById('inputLogoBgHex'),
+        logoBgStatusLabel: document.getElementById('logoBgStatusLabel'),
+        logoBgSwatches: document.querySelectorAll('.logo-bg-swatch'),
+
+        // 分頁二：抽取範圍與規則
+        availableBadge: document.getElementById('availableBadge'),
+        inputMin: document.getElementById('inputMin'),
+        inputMax: document.getElementById('inputMax'),
+        inputCount: document.getElementById('inputCount'),
+        btnCountMinus: document.getElementById('btnCountMinus'),
+        btnCountPlus: document.getElementById('btnCountPlus'),
+        toggleRepeat: document.getElementById('toggleRepeat'),
+
+        // 分頁二：鍵盤快捷鍵設定
+        hotkeyStatusBadge: document.getElementById('hotkeyStatusBadge'),
+        toggleHotkeyEnabled: document.getElementById('toggleHotkeyEnabled'),
+        hotkeyDisplay: document.getElementById('hotkeyDisplay'),
+        btnRecordHotkey: document.getElementById('btnRecordHotkey'),
+        btnResetHotkey: document.getElementById('btnResetHotkey'),
+        btnClearHotkey: document.getElementById('btnClearHotkey'),
+
+        // 分頁二：排除與已抽出清單
+        inputExclude: document.getElementById('inputExclude'),
+        btnAddExclude: document.getElementById('btnAddExclude'),
+        btnClearExcluded: document.getElementById('btnClearExcluded'),
+        excludedTags: document.getElementById('excludedTags'),
+        drawnPoolCountBadge: document.getElementById('drawnPoolCountBadge'),
+        btnReturnAllDrawn: document.getElementById('btnReturnAllDrawn'),
+        drawnTags: document.getElementById('drawnTags'),
+
+        // 分頁二：互動式號碼池
+        poolRangeLabel: document.getElementById('poolRangeLabel'),
+        poolNotice: document.getElementById('poolNotice'),
+        numberPoolGrid: document.getElementById('numberPoolGrid'),
+
+        // 分頁三：抽籤紀錄
+        historyCount: document.getElementById('historyCount'),
+        btnClearHistory: document.getElementById('btnClearHistory'),
+        historyList: document.getElementById('historyList'),
+      };
+
+      // =======================================================================
+      // 3. 安全儲存與通用工具函式
+      // =======================================================================
+      function safeGetStorage(key) {
+        try { return localStorage.getItem(key); } catch (err) { return null; }
+      }
+      function safeSetStorage(key, val) {
+        try { localStorage.setItem(key, val); return true; } catch (err) { return false; }
+      }
+      function safeRemoveStorage(key) {
+        try { localStorage.removeItem(key); } catch (err) {}
+      }
+
+      function isValidHexColor(str) {
+        return typeof str === 'string' && /^#[0-9A-Fa-f]{6}$/.test(str);
+      }
+
+      function getTimeString() {
+        const now = new Date();
+        return now.toLocaleTimeString('zh-TW', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      }
+
+      function showToast(message, type = 'info') {
+        if (!el.toastContainer) return;
+        const colors = {
+          info: 'bg-slate-900 text-white border-slate-700',
+          success: 'bg-emerald-600 text-white border-emerald-500',
+          warning: 'bg-amber-500 text-white border-amber-400',
+          error: 'bg-rose-600 text-white border-rose-500',
+        };
+        const toast = document.createElement('div');
+        toast.className = `pointer-events-auto px-4 py-2.5 rounded-xl border shadow-lg text-xs font-semibold transition-all duration-200 translate-y-[-6px] opacity-0 ${colors[type] || colors.info}`;
+        toast.textContent = message;
+        el.toastContainer.appendChild(toast);
+
+        requestAnimationFrame(() => {
+          toast.classList.remove('translate-y-[-6px]', 'opacity-0');
+        });
+
+        setTimeout(() => {
+          toast.classList.add('opacity-0', 'translate-y-[-6px]');
+          setTimeout(() => toast.remove(), 220);
+        }, 2400);
+      }
+
+      const DRAW_STORAGE_KEY = 'lucky_drawer_draw_state_v1';
+
+      function saveDrawState() {
+        safeSetStorage(DRAW_STORAGE_KEY, JSON.stringify({
+          min: state.min,
+          max: state.max,
+          count: state.count,
+          allowRepeat: state.allowRepeat,
+          drawn: [...state.drawn],
+          excluded: [...state.excluded],
+          history: state.history,
+        }));
+      }
+
+      function loadDrawState() {
+        try {
+          const saved = JSON.parse(safeGetStorage(DRAW_STORAGE_KEY));
+          if (!saved) return;
+          if (Number.isInteger(saved.min)) state.min = saved.min;
+          if (Number.isInteger(saved.max)) state.max = saved.max;
+          if (Number.isInteger(saved.count) && saved.count > 0) state.count = saved.count;
+          state.allowRepeat = Boolean(saved.allowRepeat);
+          state.drawn = new Set((saved.drawn || []).filter(Number.isInteger));
+          state.excluded = new Set((saved.excluded || []).filter(Number.isInteger));
+          state.history = (saved.history || []).filter((h) => h && Array.isArray(h.numbers));
+        } catch (err) {}
+        if (el.inputMin) el.inputMin.value = state.min;
+        if (el.inputMax) el.inputMax.value = state.max;
+        if (el.inputCount) el.inputCount.value = state.count;
+        if (el.toggleRepeat) el.toggleRepeat.checked = state.allowRepeat;
+      }
+
+      function getAvailableNumbers() {
+        const list = [];
+        if (!Number.isInteger(state.min) || !Number.isInteger(state.max) || state.min > state.max) return list;
+        for (let n = state.min; n <= state.max; n++) {
+          if (state.excluded.has(n)) continue;
+          if (!state.allowRepeat && state.drawn.has(n)) continue;
+          list.push(n);
+        }
+        return list;
+      }
+
+      function getStats() {
+        if (!Number.isInteger(state.min) || !Number.isInteger(state.max) || state.min > state.max) {
+          return { total: 0, available: 0, drawn: state.drawn.size, excluded: state.excluded.size };
+        }
+        const total = state.max - state.min + 1;
+        let drawnInRange = 0;
+        let excludedInRange = 0;
+        state.drawn.forEach((n) => { if (n >= state.min && n <= state.max) drawnInRange++; });
+        state.excluded.forEach((n) => { if (n >= state.min && n <= state.max) excludedInRange++; });
+        const available = state.allowRepeat
+          ? Math.max(0, total - excludedInRange)
+          : Math.max(0, total - drawnInRange - excludedInRange);
+        return { total, available, drawn: drawnInRange, excluded: excludedInRange };
+      }
+
+      function pickRandomNumbers(pool, count, allowRepeat) {
+        if (pool.length === 0) return [];
+        const picked = [];
+        if (allowRepeat) {
+          for (let i = 0; i < count; i++) {
+            picked.push(pool[Math.floor(Math.random() * pool.length)]);
+          }
+        } else {
+          const copy = [...pool];
+          const maxPick = Math.min(count, copy.length);
+          for (let i = 0; i < maxPick; i++) {
+            const idx = Math.floor(Math.random() * copy.length);
+            picked.push(copy.splice(idx, 1)[0]);
+          }
+        }
+        return picked;
+      }
+
+      // =======================================================================
+      // 4. Web Audio API 合成音效引擎
+      // =======================================================================
+      const sound = (() => {
+        let ctx = null;
+        function ensureCtx() {
+          if (!state.soundEnabled) return null;
+          try {
+            if (!ctx) {
+              const AudioCtx = window.AudioContext || window.webkitAudioContext;
+              if (AudioCtx) ctx = new AudioCtx();
+            }
+            if (ctx && ctx.state === 'suspended') ctx.resume();
+            return ctx;
+          } catch (err) {
+            return null;
+          }
+        }
+        function tone(freq, duration, type = 'sine', gainVal = 0.08, delay = 0) {
+          const c = ensureCtx();
+          if (!c) return;
+          try {
+            const osc = c.createOscillator();
+            const gain = c.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, c.currentTime + delay);
+            gain.gain.setValueAtTime(gainVal, c.currentTime + delay);
+            gain.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + delay + duration);
+            osc.connect(gain);
+            gain.connect(c.destination);
+            osc.start(c.currentTime + delay);
+            osc.stop(c.currentTime + delay + duration);
+          } catch (err) {}
+        }
+        return {
+          tick: (freq = 580) => customAudio.draw || tone(freq, 0.045, 'triangle', 0.045),
+          lock: () => customAudio.draw || tone(880, 0.14, 'sine', 0.09),
+          // 拉桿的棘輪聲
+          lever: () => {
+            if (customAudio.draw) return;
+            [0, 0.06, 0.12, 0.18].forEach((delay, i) => tone(240 - i * 30, 0.05, 'square', 0.05, delay));
+          },
+          // 滾輪卡定：低沉撞擊 + 清脆金屬聲
+          clunk: () => {
+            if (customAudio.draw) return;
+            tone(110, 0.16, 'square', 0.1);
+            tone(880, 0.12, 'sine', 0.07, 0.02);
+          },
+          win: () => {
+            if (customAudio.win) return playCustomSound('win');
+            tone(523.25, 0.18, 'triangle', 0.09, 0);
+            tone(659.25, 0.18, 'triangle', 0.09, 0.09);
+            tone(783.99, 0.22, 'triangle', 0.1, 0.18);
+            tone(1046.5, 0.42, 'sine', 0.1, 0.28);
+          },
+        };
+      })();
+
+      // 自訂音效（IndexedDB 保存）
+      const SOUND_SLOTS = { draw: '抽籤中（循環播放）', win: '開獎時' };
+      const customAudio = {};
+
+      function soundStore(mode, action) {
+        return new Promise((resolve, reject) => {
+          const open = indexedDB.open('lucky_drawer_sounds', 1);
+          open.onupgradeneeded = () => open.result.createObjectStore('files');
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const tx = open.result.transaction('files', mode);
+            const req = action(tx.objectStore('files'));
+            tx.oncomplete = () => { open.result.close(); resolve(req.result); };
+            tx.onerror = tx.onabort = () => { open.result.close(); reject(tx.error); };
+          };
+        });
+      }
+
+      function stopCustomSounds() {
+        Object.values(customAudio).forEach((c) => { c.audio.pause(); c.audio.currentTime = 0; });
+      }
+
+      function playCustomSound(slot) {
+        const c = customAudio[slot];
+        if (!c || !state.soundEnabled) return;
+        c.audio.loop = slot === 'draw';
+        c.audio.currentTime = 0;
+        c.audio.play().catch(() => showToast('無法播放此音效檔', 'error'));
+      }
+
+      function setCustomSound(slot, file) {
+        if (customAudio[slot]) {
+          customAudio[slot].audio.pause();
+          URL.revokeObjectURL(customAudio[slot].audio.src);
+          delete customAudio[slot];
+        }
+        if (file) customAudio[slot] = { name: file.name, audio: new Audio(URL.createObjectURL(file)) };
+        renderSoundRows();
+      }
+
+      function renderSoundRows() {
+        const box = document.getElementById('customSoundRows');
+        box.innerHTML = '';
+        Object.entries(SOUND_SLOTS).forEach(([slot, label]) => {
+          const current = customAudio[slot];
+          const row = document.createElement('div');
+          row.className = 'flex flex-wrap items-center gap-2 p-3 rounded-xl bg-slate-50 text-xs';
+          const text = document.createElement('span');
+          text.className = 'flex-1 min-w-[160px] font-semibold text-slate-700 break-all';
+          text.textContent = `${label}：${current ? current.name : '內建音效'}`;
+          row.appendChild(text);
+          const button = (caption, onClick) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'px-3 py-1.5 rounded-lg bg-white border border-slate-200 font-bold';
+            btn.textContent = caption;
+            btn.addEventListener('click', onClick);
+            row.appendChild(btn);
+          };
+          const input = document.createElement('input');
+          input.type = 'file';
+          input.accept = 'audio/*,.mp3,.wav,.ogg,.m4a';
+          input.className = 'hidden';
+          input.dataset.slot = slot;
+          input.addEventListener('change', async () => {
+            const file = input.files[0];
+            if (!file) return;
+            if (!new Audio().canPlayType(file.type)) return showToast('不支援的音效格式', 'error');
+            if (file.size > 5 * 1024 * 1024) return showToast('音效檔需在 5MB 以內', 'warning');
+            setCustomSound(slot, file);
+            try {
+              await soundStore('readwrite', (st) => st.put(file, slot));
+              showToast('已儲存自訂音效', 'success');
+            } catch (err) {
+              showToast('已套用，但無法儲存，重新整理後需重傳', 'warning');
+            }
+          });
+          row.appendChild(input);
+          button('上傳', () => input.click());
+          if (current) {
+            button('試聽／停止', () => {
+              if (!current.audio.paused) return stopCustomSounds();
+              stopCustomSounds();
+              if (!state.soundEnabled) return showToast('目前為靜音，請先開啟音效', 'info');
+              playCustomSound(slot);
+              current.audio.loop = false;
+            });
+            button('移除', async () => {
+              setCustomSound(slot, null);
+              try { await soundStore('readwrite', (st) => st.delete(slot)); } catch (err) {}
+            });
+          }
+          box.appendChild(row);
+        });
+      }
+
+      async function loadCustomSounds() {
+        renderSoundRows();
+        for (const slot of Object.keys(SOUND_SLOTS)) {
+          try {
+            const file = await soundStore('readonly', (st) => st.get(slot));
+            if (file) setCustomSound(slot, file);
+          } catch (err) {}
+        }
+      }
+
+      function updateSoundUI() {
+        if (el.soundIconOn) el.soundIconOn.classList.toggle('hidden', !state.soundEnabled);
+        if (el.soundIconOff) el.soundIconOff.classList.toggle('hidden', state.soundEnabled);
+        if (el.soundLabel) el.soundLabel.textContent = state.soundEnabled ? '音效開' : '靜音';
+      }
+
+      // =======================================================================
+      // 5. Canvas 彩紙慶祝特效
+      // =======================================================================
+      let confettiParticles = [];
+      let confettiRaf = null;
+
+      function resizeConfettiCanvas() {
+        if (!el.confettiCanvas) return;
+        el.confettiCanvas.width = window.innerWidth;
+        el.confettiCanvas.height = window.innerHeight;
+      }
+      window.addEventListener('resize', resizeConfettiCanvas);
+      resizeConfettiCanvas();
+
+      function launchConfetti(xRatio = 0.5, yRatio = 0.42) {
+        if (!el.confettiCanvas) return;
+        resizeConfettiCanvas();
+        const colors = ['#6366f1', '#8b5cf6', '#f59e0b', '#10b981', '#ec4899', '#3b82f6'];
+        const w = el.confettiCanvas.width;
+        const h = el.confettiCanvas.height;
+
+        for (let i = 0; i < 90; i++) {
+          confettiParticles.push({
+            x: w * xRatio + (Math.random() - 0.5) * 180,
+            y: h * yRatio + (Math.random() - 0.5) * 60,
+            vx: (Math.random() - 0.5) * 14,
+            vy: -Math.random() * 12 - 4,
+            size: Math.random() * 7 + 5,
+            color: colors[Math.floor(Math.random() * colors.length)],
+            rotation: Math.random() * 360,
+            vr: (Math.random() - 0.5) * 12,
+            life: 1,
+          });
+        }
+        if (!confettiRaf) animateConfetti();
+      }
+
+      function animateConfetti() {
+        const ctx = el.confettiCanvas?.getContext('2d');
+        if (!ctx) { confettiRaf = null; return; }
+        ctx.clearRect(0, 0, el.confettiCanvas.width, el.confettiCanvas.height);
+
+        confettiParticles = confettiParticles.filter((p) => p.life > 0.02);
+        confettiParticles.forEach((p) => {
+          p.x += p.vx;
+          p.y += p.vy;
+          p.vy += 0.34;
+          p.vx *= 0.99;
+          p.rotation += p.vr;
+          p.life -= 0.012;
+
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate((p.rotation * Math.PI) / 180);
+          ctx.globalAlpha = Math.max(0, p.life);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.6);
+          ctx.restore();
+        });
+
+        if (confettiParticles.length > 0) {
+          confettiRaf = requestAnimationFrame(animateConfetti);
+        } else {
+          ctx.clearRect(0, 0, el.confettiCanvas.width, el.confettiCanvas.height);
+          confettiRaf = null;
+        }
+      }
+
+      // =======================================================================
+      // 6. 分頁切換與動畫模式切換
+      // =======================================================================
+      function switchTab(tabName) {
+        if (!['stage', 'settings', 'history'].includes(tabName)) return;
+        state.activeTab = tabName;
+
+        el.tabButtons.forEach((btn) => {
+          const active = btn.dataset.tab === tabName;
+          btn.classList.toggle('bg-white', active);
+          btn.classList.toggle('text-indigo-700', active);
+          btn.classList.toggle('shadow-sm', active);
+          btn.classList.toggle('text-slate-600', !active);
+          btn.classList.toggle('hover:text-slate-900', !active);
+        });
+
+        Object.entries(el.tabPanels).forEach(([key, panel]) => {
+          if (!panel) return;
+          if (key === tabName) {
+            panel.classList.remove('hidden');
+            panel.classList.remove('tab-panel-active');
+            void panel.offsetWidth;
+            panel.classList.add('tab-panel-active');
+          } else {
+            panel.classList.add('hidden');
+            panel.classList.remove('tab-panel-active');
+          }
+        });
+      }
+
+      function setAnimMode(mode) {
+        if (!['slot', 'flip', 'rapid', 'balls'].includes(mode)) return;
+        state.animMode = mode;
+        el.animModeBtns.forEach((btn) => {
+          const active = btn.dataset.anim === mode;
+          btn.classList.toggle('bg-indigo-600', active);
+          btn.classList.toggle('text-white', active);
+          btn.classList.toggle('shadow-sm', active);
+          btn.classList.toggle('text-slate-600', !active);
+          btn.classList.toggle('hover:bg-slate-100', !active);
+        });
+      }
+
+      // =======================================================================
+      // 7. 獨立放大顯示（置中 + 比例縮放 50%–200% + 安全 Fullscreen API）
+      // =======================================================================
+      function applyStageZoom(percent) {
+        const clamped = Math.min(200, Math.max(50, Math.round(Number(percent) || 100)));
+        stageZoomPercent = clamped;
+        if (el.stageScalableContent) {
+          el.stageScalableContent.style.setProperty('--stage-scale', String(clamped / 100));
+        }
+        if (el.inputStageZoom) el.inputStageZoom.value = String(clamped);
+        if (el.stageZoomValue) el.stageZoomValue.textContent = `${clamped}%`;
+        safeSetStorage(STAGE_ZOOM_STORAGE_KEY, String(clamped));
+      }
+
+      function loadStageZoom() {
+        const saved = safeGetStorage(STAGE_ZOOM_STORAGE_KEY);
+        const parsed = saved ? parseInt(saved, 10) : 100;
+        applyStageZoom(Number.isNaN(parsed) ? 100 : parsed);
+      }
+
+      // 工具列隱藏 / 顯示切換
+      function setToolbarHidden(hidden) {
+        isToolbarHidden = Boolean(hidden);
+        if (el.stageZoomBar) {
+          el.stageZoomBar.classList.toggle('is-toolbar-hidden', isToolbarHidden);
+        }
+        if (el.stageToolbarRestoreBtn) {
+          el.stageToolbarRestoreBtn.classList.toggle('is-visible', isStageExpanded && isToolbarHidden);
+        }
+      }
+
+      // 工具列拖曳定位與邊界限制
+      function clampToolbarPosition(left, top) {
+        if (!el.stageZoomBar) return { left: 16, top: 16 };
+        const rect = el.stageZoomBar.getBoundingClientRect();
+        const barWidth = rect.width || 320;
+        const barHeight = rect.height || 52;
+        const minPad = 8;
+        const maxLeft = Math.max(minPad, window.innerWidth - barWidth - minPad);
+        const maxTop = Math.max(minPad, window.innerHeight - barHeight - minPad);
+        return {
+          left: Math.min(maxLeft, Math.max(minPad, Math.round(left))),
+          top: Math.min(maxTop, Math.max(minPad, Math.round(top))),
+        };
+      }
+
+      function applyToolbarPosition(pos) {
+        if (!el.stageZoomBar) return;
+        if (!pos || typeof pos.left !== 'number' || typeof pos.top !== 'number') {
+          el.stageZoomBar.classList.remove('is-custom-pos');
+          el.stageZoomBar.style.left = '';
+          el.stageZoomBar.style.top = '';
+          return;
+        }
+        const clamped = clampToolbarPosition(pos.left, pos.top);
+        el.stageZoomBar.classList.add('is-custom-pos');
+        el.stageZoomBar.style.setProperty('left', `${clamped.left}px`, 'important');
+        el.stageZoomBar.style.setProperty('top', `${clamped.top}px`, 'important');
+      }
+
+      function loadToolbarPosition() {
+        const raw = safeGetStorage(STAGE_TOOLBAR_POS_KEY);
+        if (!raw) {
+          applyToolbarPosition(null);
+          return;
+        }
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed.left === 'number' && typeof parsed.top === 'number') {
+            applyToolbarPosition(parsed);
+          } else {
+            applyToolbarPosition(null);
+          }
+        } catch (err) {
+          applyToolbarPosition(null);
+        }
+      }
+
+      function saveToolbarPosition(left, top) {
+        safeSetStorage(STAGE_TOOLBAR_POS_KEY, JSON.stringify({ left, top }));
+      }
+
+      function resetToolbarPosition() {
+        safeRemoveStorage(STAGE_TOOLBAR_POS_KEY);
+        applyToolbarPosition(null);
+        showToast('已將工具列重設回頂部置中', 'info');
+      }
+
+      function initToolbarDrag() {
+        const handle = el.stageZoomDragHandle;
+        const bar = el.stageZoomBar;
+        if (!handle || !bar) return;
+
+        let isDragging = false;
+        let startX = 0;
+        let startY = 0;
+        let initialLeft = 0;
+        let initialTop = 0;
+
+        handle.addEventListener('pointerdown', (e) => {
+          if (!isStageExpanded || e.button !== 0 && e.pointerType === 'mouse') return;
+          isDragging = true;
+          const rect = bar.getBoundingClientRect();
+          startX = e.clientX;
+          startY = e.clientY;
+          initialLeft = rect.left;
+          initialTop = rect.top;
+
+          bar.classList.add('is-custom-pos');
+          bar.style.setProperty('left', `${initialLeft}px`, 'important');
+          bar.style.setProperty('top', `${initialTop}px`, 'important');
+
+          try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+          e.preventDefault();
+        });
+
+        handle.addEventListener('pointermove', (e) => {
+          if (!isDragging) return;
+          const nextLeft = initialLeft + (e.clientX - startX);
+          const nextTop = initialTop + (e.clientY - startY);
+          const clamped = clampToolbarPosition(nextLeft, nextTop);
+          bar.style.setProperty('left', `${clamped.left}px`, 'important');
+          bar.style.setProperty('top', `${clamped.top}px`, 'important');
+        });
+
+        const endDrag = (e) => {
+          if (!isDragging) return;
+          isDragging = false;
+          try { handle.releasePointerCapture(e.pointerId); } catch (err) {}
+          const rect = bar.getBoundingClientRect();
+          saveToolbarPosition(Math.round(rect.left), Math.round(rect.top));
+        };
+
+        handle.addEventListener('pointerup', endDrag);
+        handle.addEventListener('pointercancel', endDrag);
+
+        // 雙擊拖曳把手：快速重設回頂部置中
+        handle.addEventListener('dblclick', () => {
+          if (!isStageExpanded) return;
+          resetToolbarPosition();
+        });
+
+        // 視窗尺寸改變時，重新確保自訂位置的工具列保持在畫面內
+        window.addEventListener('resize', () => {
+          if (isStageExpanded && bar.classList.contains('is-custom-pos') && !isToolbarHidden) {
+            const rect = bar.getBoundingClientRect();
+            const clamped = clampToolbarPosition(rect.left, rect.top);
+            bar.style.setProperty('left', `${clamped.left}px`, 'important');
+            bar.style.setProperty('top', `${clamped.top}px`, 'important');
+          }
+        });
+      }
+
+      function setStageExpanded(expand, toggleFullscreenApi = true) {
+        isStageExpanded = Boolean(expand);
+        document.body.classList.toggle('is-stage-expanded', isStageExpanded);
+        document.body.style.overflow = isStageExpanded ? 'hidden' : '';
+
+        if (el.stageOverlay) {
+          if (isStageExpanded) {
+            // 暫存原位置佔位節點，將 #stageOverlay 移至 document.body 下，避免父層 transform 影響 fixed 置中
+            if (el.stageOverlay.parentNode && el.stageOverlay.parentNode !== document.body) {
+              el.stageOverlay.parentNode.insertBefore(stagePlaceholder, el.stageOverlay);
+              document.body.appendChild(el.stageOverlay);
+            }
+            el.stageOverlay.classList.add('stage-expanded');
+          } else {
+            el.stageOverlay.classList.remove('stage-expanded');
+            // 退出放大模式時，清除隱藏狀態，並將 #stageOverlay 精準放回原本的分頁位置
+            setToolbarHidden(false);
+            if (stagePlaceholder.parentNode) {
+              stagePlaceholder.parentNode.insertBefore(el.stageOverlay, stagePlaceholder);
+              stagePlaceholder.parentNode.removeChild(stagePlaceholder);
+            }
+          }
+        }
+        if (el.stageExpandLabel) {
+          el.stageExpandLabel.textContent = isStageExpanded ? '結束放大' : '放大顯示';
+        }
+        if (isStageExpanded) {
+          applyStageZoom(stageZoomPercent);
+          setToolbarHidden(false);
+          requestAnimationFrame(() => loadToolbarPosition());
+        }
+        if (toggleFullscreenApi) {
+          try {
+            if (isStageExpanded && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+              const p = document.documentElement.requestFullscreen();
+              if (p && typeof p.catch === 'function') p.catch(() => {});
+            } else if (!isStageExpanded && document.exitFullscreen && document.fullscreenElement) {
+              const p = document.exitFullscreen();
+              if (p && typeof p.catch === 'function') p.catch(() => {});
+            }
+          } catch (err) {}
+        }
+        // 抽籤中不重繪，避免蓋掉進行中的動畫
+        if (!state.isDrawing) renderResultCards(false);
+      }
+
+      // =======================================================================
+      // 8. 品牌 Logo 管理（通用預設圖示、零白邊、顯示模式、縮放、底色）
+      // =======================================================================
+      function applyLogoFitStyle() {
+        const mode = ['contain', 'cover', 'scale'].includes(logoFitConfig.mode) ? logoFitConfig.mode : 'contain';
+        const scalePercent = Math.min(250, Math.max(50, Number(logoFitConfig.scale) || 100));
+        const bgColor = logoFitConfig.bgColor === 'transparent'
+          ? 'transparent'
+          : (isValidHexColor(logoFitConfig.bgColor) ? logoFitConfig.bgColor.toUpperCase() : '#5F22A4');
+
+        logoFitConfig.mode = mode;
+        logoFitConfig.scale = scalePercent;
+        logoFitConfig.bgColor = bgColor;
+
+        el.logoFitBtns.forEach((btn) => {
+          const active = btn.dataset.logoFit === mode;
+          btn.classList.toggle('bg-white', active);
+          btn.classList.toggle('text-indigo-700', active);
+          btn.classList.toggle('shadow-sm', active);
+          btn.classList.toggle('text-slate-600', !active);
+        });
+
+        if (el.inputLogoScale) el.inputLogoScale.value = String(scalePercent);
+        if (el.logoScaleValue) el.logoScaleValue.textContent = `${scalePercent}%`;
+
+        if (bgColor === 'transparent') {
+          if (el.inputLogoBgHex) el.inputLogoBgHex.value = '';
+          if (el.logoBgStatusLabel) el.logoBgStatusLabel.textContent = '透明';
+        } else {
+          if (el.inputLogoBgHex) el.inputLogoBgHex.value = bgColor;
+          if (el.inputLogoBgColor) el.inputLogoBgColor.value = bgColor.toLowerCase();
+          if (el.logoBgStatusLabel) el.logoBgStatusLabel.textContent = bgColor;
+        }
+
+        el.logoBgSwatches.forEach((swatch) => {
+          const targetBg = swatch.dataset.logoBg;
+          const active = targetBg === 'transparent'
+            ? bgColor === 'transparent'
+            : (targetBg && targetBg.toUpperCase() === bgColor);
+          swatch.classList.toggle('ring-2', active);
+          swatch.classList.toggle('ring-indigo-500', active);
+          swatch.classList.toggle('ring-offset-1', active);
+        });
+
+        const objectFitVal = mode === 'cover' ? 'cover' : 'contain';
+        const transformVal = mode === 'scale' ? `scale(${scalePercent / 100})` : 'scale(1)';
+
+        [el.headerCustomLogo, el.stageCustomLogo, el.previewCustomLogo].forEach((imgEl) => {
+          if (!imgEl) return;
+          imgEl.style.width = '100%';
+          imgEl.style.height = '100%';
+          imgEl.style.objectFit = objectFitVal;
+          imgEl.style.objectPosition = 'center';
+          imgEl.style.transform = transformVal;
+          imgEl.style.transformOrigin = 'center center';
+          imgEl.style.transition = 'transform 0.15s ease';
+          imgEl.style.padding = '0';
+          imgEl.style.display = 'block';
+        });
+
+        [el.headerLogoContainer, el.stageLogoContainer, el.previewLogoContainer].forEach((container) => {
+          if (!container) return;
+          container.style.padding = '0';
+          if (bgColor === 'transparent') {
+            container.style.backgroundColor = 'transparent';
+            if (container === el.previewLogoContainer) {
+              container.classList.add('bg-checkerboard');
+            }
+          } else {
+            container.classList.remove('bg-checkerboard');
+            container.style.backgroundColor = bgColor;
+          }
+        });
+      }
+
+      function saveLogoFitConfig() {
+        safeSetStorage(LOGO_FIT_STORAGE_KEY, JSON.stringify(logoFitConfig));
+      }
+
+      function loadLogoFitConfig() {
+        const raw = safeGetStorage(LOGO_FIT_STORAGE_KEY);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+              const savedBg = typeof parsed.bgColor === 'string'
+                ? (parsed.bgColor === 'transparent'
+                  ? 'transparent'
+                  : (isValidHexColor(parsed.bgColor) ? parsed.bgColor.toUpperCase() : '#5F22A4'))
+                : '#5F22A4';
+              logoFitConfig = {
+                mode: ['contain', 'cover', 'scale'].includes(parsed.mode) ? parsed.mode : 'contain',
+                scale: Math.min(250, Math.max(50, Number(parsed.scale) || 100)),
+                bgColor: savedBg,
+              };
+            }
+          } catch (err) {
+            logoFitConfig = { ...DEFAULT_LOGO_FIT };
+          }
+        } else {
+          logoFitConfig = { ...DEFAULT_LOGO_FIT };
+        }
+        applyLogoFitStyle();
+      }
+
+      function applyCustomLogo(dataUrl) {
+        hasCustomLogo = Boolean(dataUrl);
+        const activeSrc = hasCustomLogo ? dataUrl : DEFAULT_GENERIC_ICON;
+
+        [el.headerCustomLogo, el.stageCustomLogo, el.previewCustomLogo].forEach((imgEl) => {
+          if (imgEl) imgEl.src = activeSrc;
+        });
+
+        if (el.btnRestoreLogo) el.btnRestoreLogo.disabled = !hasCustomLogo;
+        if (el.logoStatusBadge) {
+          el.logoStatusBadge.textContent = hasCustomLogo ? '已套用自訂 Logo' : '預設圖示';
+          el.logoStatusBadge.className = hasCustomLogo
+            ? 'text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700'
+            : 'text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600';
+        }
+
+        applyLogoFitStyle();
+      }
+
+      function loadSavedLogo() {
+        const saved = safeGetStorage(LOGO_STORAGE_KEY);
+        if (saved && saved.startsWith('data:image/jpeg')) {
+          applyCustomLogo(saved);
+        } else {
+          applyCustomLogo(null);
+        }
+      }
+
+      function handleLogoFileChange(event) {
+        const input = event.target;
+        const file = input?.files?.[0];
+        if (input) input.value = '';
+        if (!file) return;
+
+        const isJpeg = file.type === 'image/jpeg' || /\.(jpe?g)$/i.test(file.name);
+        if (!isJpeg) {
+          showToast('檔案格式不符！僅支援 .jpg 或 .jpeg 圖片。', 'error');
+          return;
+        }
+        if (file.size > MAX_LOGO_SIZE_BYTES) {
+          showToast('圖片檔案過大！請選擇 2MB 以內的 JPG 圖片。', 'warning');
+          return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = reader.result;
+          applyCustomLogo(dataUrl);
+          if (safeSetStorage(LOGO_STORAGE_KEY, dataUrl)) {
+            showToast('已更新並儲存公司 Logo！', 'success');
+          } else {
+            showToast('已套用公司 Logo（瀏覽器儲存空間不足，重新整理後需重傳）。', 'warning');
+          }
+        };
+        reader.onerror = () => showToast('讀取圖片失敗，請重試。', 'error');
+        reader.readAsDataURL(file);
+      }
+
+      // =======================================================================
+      // 9. 鍵盤快捷鍵管理（後臺設定，預設 F10）
+      // =======================================================================
+      function formatHotkeyLabel(cfg) {
+        if (!cfg || (!cfg.code && !cfg.key)) return '未設定';
+        const parts = [];
+        if (cfg.ctrl) parts.push('Ctrl');
+        if (cfg.alt) parts.push('Alt');
+        if (cfg.shift) parts.push('Shift');
+        if (cfg.meta) parts.push('Meta');
+
+        let keyName = cfg.key || cfg.code || '';
+        if (cfg.code === 'Space' || keyName === ' ') keyName = 'Space';
+        else if (keyName.length === 1) keyName = keyName.toUpperCase();
+        parts.push(keyName);
+        return parts.join(' + ');
+      }
+
+      function updateHotkeyUI() {
+        const hasKey = Boolean(hotkeyConfig.code || hotkeyConfig.key);
+        if (el.toggleHotkeyEnabled) el.toggleHotkeyEnabled.checked = Boolean(hotkeyConfig.enabled);
+        if (el.hotkeyDisplay) el.hotkeyDisplay.textContent = hasKey ? (hotkeyConfig.label || formatHotkeyLabel(hotkeyConfig)) : '未設定';
+
+        if (el.btnRecordHotkey && el.hotkeyStatusBadge) {
+          if (isRecordingHotkey) {
+            el.btnRecordHotkey.textContent = '請按下要綁定的按鍵...';
+            el.btnRecordHotkey.className = 'flex-1 py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-sm transition-colors animate-pulse';
+            el.hotkeyStatusBadge.textContent = '錄製中';
+            el.hotkeyStatusBadge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-700';
+          } else {
+            el.btnRecordHotkey.textContent = '點擊後按下按鍵設定';
+            el.btnRecordHotkey.className = 'flex-1 py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-colors';
+            if (!hasKey) {
+              el.hotkeyStatusBadge.textContent = '未綁定';
+              el.hotkeyStatusBadge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600';
+            } else {
+              el.hotkeyStatusBadge.textContent = hotkeyConfig.enabled ? '已啟用' : '已停用';
+              el.hotkeyStatusBadge.className = hotkeyConfig.enabled
+                ? 'text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700'
+                : 'text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600';
+            }
+          }
+        }
+      }
+
+      function saveHotkeyConfig() {
+        safeSetStorage(HOTKEY_STORAGE_KEY, JSON.stringify(hotkeyConfig));
+      }
+
+      function loadHotkeyConfig() {
+        const raw = safeGetStorage(HOTKEY_STORAGE_KEY);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+              hotkeyConfig = { ...DEFAULT_HOTKEY, ...parsed };
+              hotkeyConfig.label = formatHotkeyLabel(hotkeyConfig);
+            }
+          } catch (err) {
+            hotkeyConfig = { ...DEFAULT_HOTKEY };
+          }
+        }
+        updateHotkeyUI();
+      }
+
+      function isModifierOnlyKey(e) {
+        return ['Control', 'Alt', 'Shift', 'Meta'].includes(e.key);
+      }
+
+      function matchesHotkey(e, cfg) {
+        if (!cfg || !cfg.enabled || (!cfg.code && !cfg.key)) return false;
+        if (Boolean(e.ctrlKey) !== Boolean(cfg.ctrl)) return false;
+        if (Boolean(e.altKey) !== Boolean(cfg.alt)) return false;
+        if (Boolean(e.shiftKey) !== Boolean(cfg.shift)) return false;
+        if (Boolean(e.metaKey) !== Boolean(cfg.meta)) return false;
+        if (cfg.code && e.code === cfg.code) return true;
+        if (cfg.key && e.key.toLowerCase() === String(cfg.key).toLowerCase()) return true;
+        return false;
+      }
+
+      // =======================================================================
+      // 10. UI 渲染函式
+      // =======================================================================
+      function validateAndUpdateStatus() {
+        const stats = getStats();
+        if (el.stageStatTotal) el.stageStatTotal.textContent = stats.total;
+        if (el.stageStatAvailable) el.stageStatAvailable.textContent = stats.available;
+        if (el.stageStatDrawn) el.stageStatDrawn.textContent = stats.drawn;
+        if (el.stageStatExcluded) el.stageStatExcluded.textContent = stats.excluded;
+        if (el.navHistoryBadge) el.navHistoryBadge.textContent = state.history.length;
+        if (el.stageRangeInfo) el.stageRangeInfo.textContent = `範圍：${Number.isInteger(state.min) ? state.min : '—'}–${Number.isInteger(state.max) ? state.max : '—'} ｜ 單次抽取 ${state.count} 號`;
+        if (el.btnStageReturnAndRedraw) el.btnStageReturnAndRedraw.disabled = state.drawn.size === 0 || state.isDrawing;
+
+        const validRange = Number.isInteger(state.min) && Number.isInteger(state.max) && state.min <= state.max;
+        if (!validRange) {
+          if (el.availableBadge) {
+            el.availableBadge.textContent = '範圍錯誤';
+            el.availableBadge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-50 text-rose-700';
+          }
+          if (el.warningBanner) el.warningBanner.classList.remove('hidden');
+          if (el.warningText) el.warningText.textContent = (Number.isInteger(state.min) && Number.isInteger(state.max))
+            ? '「最小值」不能大於「最大值」，請前往「號碼池與設定」調整範圍。'
+            : '請前往「號碼池與設定」填寫最小值與最大值。';
+          if (el.btnDraw) el.btnDraw.disabled = true;
+          return false;
+        }
+
+        if (el.availableBadge) el.availableBadge.textContent = `可抽：${stats.available} 號`;
+        if (el.poolRangeLabel) el.poolRangeLabel.textContent = `(${state.min}–${state.max})`;
+
+        if (stats.available === 0) {
+          if (el.availableBadge) el.availableBadge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-50 text-rose-700';
+          if (el.warningBanner) el.warningBanner.classList.remove('hidden');
+          if (el.warningText) {
+            el.warningText.textContent = state.drawn.size > 0
+              ? '所有可抽號碼都已抽出！可直接點擊「全部加回並重抽」。'
+              : '所有號碼都已被手動排除！請前往「號碼池與設定」調整。';
+          }
+          if (el.btnDraw) el.btnDraw.disabled = true;
+          return false;
+        }
+
+        if (!state.allowRepeat && state.count > stats.available) {
+          if (el.availableBadge) el.availableBadge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-700';
+          if (el.warningBanner) el.warningBanner.classList.remove('hidden');
+          if (el.warningText) el.warningText.textContent = `可抽取號碼僅剩 ${stats.available} 個，小於單次抽取數量 (${state.count})。`;
+          if (el.btnDraw) el.btnDraw.disabled = true;
+          return false;
+        }
+
+        if (el.availableBadge) el.availableBadge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700';
+        if (el.warningBanner) el.warningBanner.classList.add('hidden');
+        if (el.btnDraw) el.btnDraw.disabled = state.isDrawing;
+        return true;
+      }
+
+      function renderExcludedTags() {
+        if (!el.excludedTags) return;
+        const sorted = Array.from(state.excluded).sort((a, b) => a - b);
+        if (el.btnClearExcluded) el.btnClearExcluded.classList.toggle('hidden', sorted.length === 0);
+        if (sorted.length === 0) {
+          el.excludedTags.innerHTML = '<span class="text-xs text-slate-400 self-center">目前尚未手動排除任何號碼</span>';
+          return;
+        }
+        el.excludedTags.innerHTML = '';
+        sorted.forEach((num) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-num font-semibold transition-colors';
+          btn.innerHTML = `<span>${num}</span><span class="text-rose-400 font-bold">×</span>`;
+          btn.addEventListener('click', () => {
+            state.excluded.delete(num);
+            syncAllUI();
+            showToast(`已解除手動排除：${num}`, 'info');
+          });
+          el.excludedTags.appendChild(btn);
+        });
+      }
+
+      function renderDrawnTags() {
+        if (!el.drawnTags) return;
+        const sorted = Array.from(state.drawn).sort((a, b) => a - b);
+        if (el.drawnPoolCountBadge) el.drawnPoolCountBadge.textContent = sorted.length;
+        if (el.btnReturnAllDrawn) el.btnReturnAllDrawn.disabled = sorted.length === 0;
+        if (sorted.length === 0) {
+          el.drawnTags.innerHTML = '<span class="text-xs text-slate-400 self-center">目前尚未抽出任何號碼</span>';
+          return;
+        }
+        el.drawnTags.innerHTML = '';
+        sorted.forEach((num) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-900 text-xs font-num font-bold transition-colors';
+          btn.innerHTML = `<span>${num}</span><span class="text-amber-600 text-[10px]">↩ 加回</span>`;
+          btn.addEventListener('click', () => {
+            if (state.isDrawing) return;
+            state.drawn.delete(num);
+            syncAllUI();
+            renderResultCards(false);
+            showToast(`已將 ${num} 加回可抽取池`, 'success');
+          });
+          el.drawnTags.appendChild(btn);
+        });
+      }
+
+      function renderNumberPool() {
+        if (!el.numberPoolGrid) return;
+        if (!Number.isInteger(state.min) || !Number.isInteger(state.max) || state.min > state.max) {
+          el.numberPoolGrid.innerHTML = '';
+          if (el.poolNotice) el.poolNotice.classList.add('hidden');
+          return;
+        }
+        const total = state.max - state.min + 1;
+        const limit = Math.min(total, MAX_POOL_RENDER);
+        if (el.poolNotice) {
+          if (total > MAX_POOL_RENDER) {
+            el.poolNotice.classList.remove('hidden');
+            el.poolNotice.textContent = `號碼範圍較大（共 ${total} 號），互動式號碼池總覽僅顯示前 ${MAX_POOL_RENDER} 個。`;
+          } else {
+            el.poolNotice.classList.add('hidden');
+          }
+        }
+
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < limit; i++) {
+          const num = state.min + i;
+          const isExcluded = state.excluded.has(num);
+          const isDrawn = state.drawn.has(num);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = num;
+
+          let cls = 'pool-cell h-10 rounded-xl font-num text-sm font-semibold border flex items-center justify-center ';
+          if (isExcluded) {
+            cls += 'bg-rose-50 text-rose-500 border-rose-200 line-through hover:bg-rose-100';
+          } else if (isDrawn) {
+            cls += 'bg-amber-400 text-amber-950 border-amber-500 shadow-sm hover:bg-amber-300';
+          } else {
+            cls += 'bg-emerald-50/70 text-emerald-800 border-emerald-200 hover:bg-emerald-100';
+          }
+          btn.className = cls;
+          btn.addEventListener('click', () => {
+            if (state.isDrawing) return;
+            if (state.excluded.has(num)) {
+              state.excluded.delete(num);
+              showToast(`已解除手動排除：${num}`, 'info');
+            } else if (state.drawn.has(num)) {
+              state.drawn.delete(num);
+              showToast(`已將 ${num} 加回可抽取池`, 'success');
+            } else {
+              state.excluded.add(num);
+              showToast(`已手動排除：${num}`, 'info');
+            }
+            syncAllUI();
+            renderResultCards(false);
+          });
+          frag.appendChild(btn);
+        }
+        el.numberPoolGrid.innerHTML = '';
+        el.numberPoolGrid.appendChild(frag);
+      }
+
+      // 依號碼數量決定放大倍率，數量越多倍率越小，避免超出舞台
+      function fitResultCards(count) {
+        let zoom = window.innerWidth < 1024 ? 1 : count <= 1 ? 1.9 : count <= 3 ? 1.6 : count <= 8 ? 1.35 : 1;
+        el.resultCards.style.zoom = zoom;
+        const room = stageRoom();
+        while (zoom > 0.6 && el.resultCards.offsetHeight * zoom > room) {
+          zoom = Math.round((zoom - 0.1) * 10) / 10;
+          el.resultCards.style.zoom = zoom;
+        }
+      }
+
+      // 舞台可用高度（放大顯示模式有自己的 min-height，會一併反映）
+      function stageRoom() {
+        const style = getComputedStyle(el.resultStage);
+        const min = parseFloat(style.minHeight) || window.innerHeight * 0.6;
+        return min - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - 4;
+      }
+
+      // 中獎號碼下方的「排除／加回」控制列
+      function buildResultActions(num, idx) {
+        const isInDrawn = state.drawn.has(num);
+        const actions = document.createElement('div');
+        actions.className = 'result-actions';
+
+        const checkLabel = document.createElement('label');
+        checkLabel.className = 'flex items-center gap-1 cursor-pointer text-[11px] font-bold text-rose-200';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = state.markedForExclude.has(idx);
+        cb.className = 'w-4 h-4 rounded text-rose-600 focus:ring-rose-500 border-slate-300 cursor-pointer';
+        cb.addEventListener('change', () => {
+          if (cb.checked) state.markedForExclude.add(idx);
+          else state.markedForExclude.delete(idx);
+          renderResultCards(false);
+        });
+        checkLabel.append(cb, '排除');
+
+        const btnReturn = document.createElement('button');
+        btnReturn.type = 'button';
+        btnReturn.disabled = !isInDrawn;
+        btnReturn.className = `px-2 py-1 rounded-lg text-[11px] font-bold transition-colors ${isInDrawn ? 'bg-amber-100 text-amber-800 hover:bg-amber-200' : 'bg-white/10 text-white/50 cursor-not-allowed'}`;
+        btnReturn.textContent = isInDrawn ? '↩ 加回' : '已加回';
+        btnReturn.addEventListener('click', () => {
+          state.drawn.delete(num);
+          syncAllUI();
+          renderResultCards(false);
+          showToast(`已將 ${num} 加回可抽取池`, 'success');
+        });
+
+        actions.append(checkLabel, btnReturn);
+        return actions;
+      }
+
+      // 開獎後沿用彩球抽獎畫面並放大
+      function renderBallResults(withPop) {
+        const results = state.lastResults;
+        let board = el.resultCards.querySelector('.ball-stage');
+        const previousZoom = Number(el.resultCards.style.zoom) || 1;
+        if (!board || board.dataset.results !== results.join(',')) {
+          const available = getAvailableNumbers();
+          board = buildBallStage(available.length ? available : results, results);
+          el.resultCards.innerHTML = '';
+          el.resultCards.appendChild(board);
+          board.querySelector('.ball-machine').classList.add('is-dimmed');
+          board.querySelectorAll('.winner-ball').forEach((ball) => { ball.style.visibility = 'visible'; });
+          board.sim.settle();
+        }
+        board.querySelectorAll('.result-column').forEach((column, idx) => {
+          column.classList.toggle('is-marked', state.markedForExclude.has(idx));
+          column.querySelector('.result-actions')?.remove();
+          column.appendChild(buildResultActions(results[idx], idx));
+        });
+        fitResultBoard(board);
+        if (withPop) growFrom(board, previousZoom);
+      }
+
+      // 從動畫中的大小平順放大
+      function growFrom(board, previousZoom) {
+        const ratio = previousZoom / (Number(el.resultCards.style.zoom) || 1);
+        board.animate([{ transform: `scale(${ratio})` }, { transform: 'scale(1)' }], { duration: 500, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)' });
+      }
+
+      // 開獎後沿用停輪的拉霸機畫面並放大，不換成白色卡片
+      function renderSlotResults(withPop) {
+        const results = state.lastResults;
+        const key = results.join(',');
+        let machine = el.resultCards.querySelector('.slot-machine');
+        const previousZoom = Number(el.resultCards.style.zoom) || 1;
+
+        // 重新整理頁面或排除重抽後，畫面上沒有對應的機台時才重建
+        if (!machine || machine.dataset.results !== key) {
+          const available = getAvailableNumbers();
+          const plans = results.map(() => ({ from: 1, to: 2 }));
+          const built = buildSlotMachine(results, available.length ? available : results, plans);
+          machine = built.machine;
+          machine.dataset.results = key;
+          el.resultCards.innerHTML = '';
+          el.resultCards.appendChild(machine);
+          built.reels.forEach((reel) => drawReel(reel, reel.to));
+        }
+
+        machine.querySelectorAll('.slot-column').forEach((column, idx) => {
+          const num = results[idx];
+          column.classList.toggle('is-marked', state.markedForExclude.has(idx));
+
+          column.querySelector('.result-actions')?.remove();
+          column.appendChild(buildResultActions(num, idx));
+        });
+
+        machine.classList.add('is-won');
+        fitResultBoard(machine);
+        if (!withPop) return;
+        growFrom(machine, previousZoom);
+        machine.querySelectorAll('.slot-strip').forEach((strip) => {
+          strip.children[strip.children.length - 3].style.animation = 'goldGlow 0.9s ease-in-out 3';
+        });
+      }
+
+      // 把機台／抽獎鼓放大到舞台容得下的最大尺寸
+      function fitResultBoard(board, maxZoom = 2.2, extraHeight = 0) {
+        el.resultCards.style.zoom = 1;
+        const width = board.offsetWidth;
+        const height = board.offsetHeight;
+        if (!width || !height) return;
+        // 寬度以結果區實際內寬為準，避免放大後換行
+        const zoom = Math.min(maxZoom, (el.resultCards.clientWidth - 8) / width, stageRoom() / (height + extraHeight));
+        el.resultCards.style.zoom = Math.max(0.4, zoom);
+      }
+
+      window.addEventListener('resize', () => {
+        if (!state.isDrawing && state.lastResults.length) renderResultCards(false);
+      });
+
+      function renderResultCards(withPop = false) {
+        if (!el.emptyResultState || !el.resultCards) return;
+        if (state.lastResults.length === 0) {
+          el.emptyResultState.classList.remove('hidden');
+          el.resultCards.classList.add('hidden');
+          if (el.btnExcludeAndRedraw) el.btnExcludeAndRedraw.classList.add('hidden');
+          if (el.redrawHint) el.redrawHint.classList.add('hidden');
+          return;
+        }
+
+        el.emptyResultState.classList.add('hidden');
+        el.resultCards.classList.remove('hidden');
+        const isSlot = state.animMode === 'slot';
+        const isBalls = state.animMode === 'balls';
+        if (isSlot) {
+          renderSlotResults(withPop);
+        } else if (isBalls) {
+          renderBallResults(withPop);
+        } else {
+          el.resultCards.innerHTML = '';
+        }
+        const isSingle = state.lastResults.length === 1;
+
+        (isSlot || isBalls ? [] : state.lastResults).forEach((num, idx) => {
+          const isMarked = state.markedForExclude.has(idx);
+          const isInDrawn = state.drawn.has(num);
+
+          const card = document.createElement('div');
+          card.className = `relative rounded-2xl border transition-all duration-200 flex flex-col items-center justify-center ${
+            isSingle
+              ? (isStageExpanded ? 'px-16 py-12 min-w-[280px]' : 'px-12 py-8 min-w-[230px]')
+              : (isStageExpanded ? 'px-8 py-7 min-w-[180px]' : 'px-5 py-5 min-w-[148px]')
+          } ${
+            isMarked ? 'bg-rose-50 border-rose-300 ring-2 ring-rose-300' : 'bg-white border-indigo-100 shadow-xl shadow-indigo-950/30'
+          } ${withPop ? 'animate-pop' : ''}`;
+
+          const checkLabel = document.createElement('label');
+          checkLabel.className = 'absolute top-3 left-3 cursor-pointer flex items-center';
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.checked = isMarked;
+          cb.className = 'w-4 h-4 rounded text-rose-600 focus:ring-rose-500 border-slate-300 cursor-pointer';
+          cb.addEventListener('change', () => {
+            if (cb.checked) state.markedForExclude.add(idx);
+            else state.markedForExclude.delete(idx);
+            renderResultCards(false);
+          });
+          checkLabel.appendChild(cb);
+          card.appendChild(checkLabel);
+
+          const numEl = document.createElement('div');
+          numEl.className = `font-num font-black tracking-tight ${
+            isSingle
+              ? (isStageExpanded ? 'text-8xl sm:text-9xl' : 'text-7xl sm:text-8xl')
+              : (isStageExpanded ? 'text-5xl sm:text-6xl' : 'text-4xl sm:text-5xl')
+          } ${isMarked ? 'text-rose-500 line-through' : 'text-indigo-700'}`;
+          numEl.textContent = num;
+          card.appendChild(numEl);
+
+          const actions = document.createElement('div');
+          actions.className = 'mt-4 flex items-center justify-center';
+
+          const btnReturn = document.createElement('button');
+          btnReturn.type = 'button';
+          btnReturn.disabled = !isInDrawn;
+          btnReturn.className = `px-3 py-1 rounded-lg text-[11px] font-bold transition-colors ${isInDrawn ? 'bg-amber-100 text-amber-800 hover:bg-amber-200' : 'bg-slate-100 text-slate-400 cursor-not-allowed'}`;
+          btnReturn.textContent = isInDrawn ? '↩ 加回' : '已加回';
+          btnReturn.addEventListener('click', () => {
+            state.drawn.delete(num);
+            syncAllUI();
+            renderResultCards(false);
+            showToast(`已將 ${num} 加回可抽取池`, 'success');
+          });
+
+          actions.appendChild(btnReturn);
+          card.appendChild(actions);
+          el.resultCards.appendChild(card);
+        });
+
+        // Tailwind CDN 的樣式是非同步產生的，等套用後再量高度
+        if (!isSlot && !isBalls) setTimeout(() => fitResultCards(state.lastResults.length), 100);
+
+        if (el.redrawHint) el.redrawHint.classList.remove('hidden');
+        const markedCount = state.markedForExclude.size;
+        if (el.btnExcludeAndRedraw) el.btnExcludeAndRedraw.classList.toggle('hidden', markedCount === 0);
+        if (el.btnExcludeRedrawText && markedCount > 0) {
+          el.btnExcludeRedrawText.textContent = `排除這 ${markedCount} 個並重抽`;
+        }
+      }
+
+      let lastShownEntry = state.history[0];
+      function renderStageHistory() {
+        const list = document.getElementById('stageHistoryList');
+        document.getElementById('btnClearStageHistory').classList.toggle('hidden', state.history.length === 0);
+        list.innerHTML = '';
+        if (state.history.length === 0) {
+          list.innerHTML = '<li class="py-3 text-sm text-slate-400">尚無抽籤結果</li>';
+        }
+        state.history.forEach((entry, i) => {
+          const li = document.createElement('li');
+          li.className = 'flex flex-wrap items-baseline justify-between gap-x-2 py-2 px-1 text-sm' + (i === 0 && entry !== lastShownEntry && state.isDrawing === false ? ' history-new' : '');
+          const add = (text, cls) => {
+            const span = document.createElement('span');
+            span.className = cls;
+            span.textContent = text;
+            li.appendChild(span);
+          };
+          add(`第 ${state.history.length - i} 次`, 'shrink-0 text-slate-400');
+          add(entry.time, 'shrink-0 text-xs text-slate-400 font-num');
+          add(entry.numbers.join('、'), `w-full font-num font-black text-indigo-700 break-all ${i === 0 ? 'text-2xl' : 'text-base'}`);
+          list.appendChild(li);
+        });
+      }
+
+      function renderHistory() {
+        saveDrawState();
+        renderStageHistory();
+        if (!el.historyList) return;
+        if (el.historyCount) el.historyCount.textContent = `(${state.history.length})`;
+        if (el.navHistoryBadge) el.navHistoryBadge.textContent = state.history.length;
+        if (el.btnClearHistory) el.btnClearHistory.classList.toggle('hidden', state.history.length === 0);
+
+        if (state.history.length === 0) {
+          el.historyList.innerHTML = '<div class="text-center py-12 text-sm text-slate-400">尚無抽籤紀錄，快到「抽籤舞台」開始抽籤吧！</div>';
+          return;
+        }
+
+        el.historyList.innerHTML = '';
+        state.history.forEach((entry, i) => {
+          const row = document.createElement('div');
+          row.className = 'flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-100';
+
+          const left = document.createElement('div');
+          left.className = 'flex flex-wrap items-center gap-1.5';
+
+          const badge = document.createElement('span');
+          badge.className = 'text-xs font-num font-bold text-slate-400 mr-1';
+          badge.textContent = `#${state.history.length - i}`;
+          left.appendChild(badge);
+
+          const animPill = document.createElement('span');
+          animPill.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100 mr-1';
+          animPill.textContent = entry.animLabel || '老虎機滾輪';
+          left.appendChild(animPill);
+
+          entry.numbers.forEach((n) => {
+            const pill = document.createElement('span');
+            const stillDrawn = state.drawn.has(n);
+            pill.className = `px-2.5 py-0.5 rounded-lg font-num font-bold text-sm shadow-sm border ${stillDrawn ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-white border-indigo-100 text-indigo-700'}`;
+            pill.textContent = n;
+            left.appendChild(pill);
+          });
+
+          if (entry.note) {
+            const note = document.createElement('span');
+            note.className = 'text-[11px] px-2 py-0.5 rounded-md bg-slate-200/80 text-slate-700 ml-1';
+            note.textContent = entry.note;
+            left.appendChild(note);
+          }
+
+          const right = document.createElement('div');
+          right.className = 'flex items-center justify-between sm:justify-end gap-2.5 shrink-0';
+
+          if (entry.numbers.some((n) => state.drawn.has(n))) {
+            const btnBatch = document.createElement('button');
+            btnBatch.type = 'button';
+            btnBatch.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-800 transition-colors';
+            btnBatch.textContent = '將此批加回';
+            btnBatch.addEventListener('click', () => {
+              if (state.isDrawing) return;
+              let c = 0;
+              entry.numbers.forEach((n) => { if (state.drawn.delete(n)) c++; });
+              syncAllUI();
+              renderResultCards(false);
+              showToast(`已將此批 ${c} 個號碼加回可抽取池`, 'success');
+            });
+            right.appendChild(btnBatch);
+          }
+
+          const time = document.createElement('span');
+          time.className = 'text-xs font-num text-slate-400';
+          time.textContent = entry.time;
+          right.appendChild(time);
+
+          row.appendChild(left);
+          row.appendChild(right);
+          el.historyList.appendChild(row);
+        });
+      }
+
+      function syncAllUI() {
+        validateAndUpdateStatus();
+        renderExcludedTags();
+        renderDrawnTags();
+        renderNumberPool();
+        renderHistory();
+      }
+
+      // =======================================================================
+      // 11. 三種抽籤動畫引擎（slot / flip / rapid）
+      // =======================================================================
+      // 滾輪運動曲線（t：毫秒）：回拉蓄力 → 加速 → 等速狂轉 → 煞車 → 卡榫回彈
+      function slotPosition(t, reel) {
+        const { from, to, windUp, accel, cruise, brake, bounce, speed, power } = reel;
+        const pull = 0.35, over = 0.3;
+        if (t < windUp) return from - pull * Math.sin((t / windUp) * Math.PI / 2);
+        let s = t - windUp;
+        const start = from - pull;
+        if (s < accel) return start + (speed * s * s) / (2 * accel);
+        s -= accel;
+        if (s < cruise) return start + speed * (accel / 2 + s);
+        s -= cruise;
+        if (s < brake) return start + speed * (accel / 2 + cruise + (brake / power) * (1 - Math.pow(1 - s / brake, power)));
+        const w = Math.min(1, (s - brake) / bounce);
+        return to + over * Math.cos(w * Math.PI * 1.5) * (1 - w);
+      }
+
+      // 依停輪時間排出各階段長度，並回推速度讓滾輪剛好停在整數格
+      function planReel(duration, teasing) {
+        const k = Math.min(1, duration / 1600);
+        const windUp = 180 * k, accel = 260 * k, bounce = 260 * k;
+        const brake = Math.min(teasing ? 1300 : 420, (duration - windUp - accel - bounce) * 0.8);
+        const cruise = duration - windUp - accel - brake - bounce;
+        const power = teasing ? 3 : 2;
+        const weight = accel / 2 + cruise + brake / power;
+        const steps = Math.max(6, Math.round(weight * 0.014));
+        // 路程 = 回拉量 0.35 + 前進格數 + 衝過頭量 0.3
+        const speed = (steps + 0.65) / weight;
+        return { from: 1, to: 1 + steps, windUp, accel, cruise, brake, bounce, speed, power };
+      }
+
+      // 建立拉霸機（動畫與開獎後的靜止畫面共用）；plans 決定每支滾輪停在第幾格
+      function buildSlotMachine(results, pool, plans) {
+        const isSingle = results.length === 1;
+        const itemHeight = isSingle ? 92 : 66;
+        const viewHeight = Math.round(itemHeight * 2.4);
+        const randomValue = () => pool[Math.floor(Math.random() * pool.length)];
+
+        const bulbs = `<div class="slot-bulbs">${'<i></i>'.repeat(isSingle ? 11 : 15)}</div>`;
+        const machine = document.createElement('div');
+        machine.className = 'slot-machine';
+        machine.innerHTML = `<div class="slot-cabinet"><div class="slot-marquee">LUCKY SLOT</div>${bulbs}<div class="slot-reels"></div>${bulbs}</div><div class="slot-lever"><div class="slot-lever-rod"></div></div>`;
+        const reelBox = machine.querySelector('.slot-reels');
+
+        const reels = results.map((target, idx) => {
+          const plan = plans[idx];
+          const column = document.createElement('div');
+          column.className = 'slot-column result-column';
+          const wrapper = document.createElement('div');
+          wrapper.className = `slot-window rounded-xl bg-white ${isSingle ? 'w-56' : 'w-32 sm:w-36'}`;
+          wrapper.style.height = `${viewHeight}px`;
+          const strip = document.createElement('div');
+          strip.className = 'slot-strip';
+
+          const cells = [];
+          for (let i = 0; i <= plan.to + 2; i++) {
+            const cell = document.createElement('div');
+            cell.className = `shrink-0 flex items-center justify-center font-num font-black text-indigo-700 ${isSingle ? 'text-7xl' : 'text-4xl sm:text-5xl'}`;
+            cell.style.height = `${itemHeight}px`;
+            cell.textContent = i === plan.to ? target : randomValue();
+            strip.appendChild(cell);
+            cells.push(cell);
+          }
+          const payline = document.createElement('div');
+          payline.className = 'slot-payline';
+          wrapper.append(strip, payline);
+          column.appendChild(wrapper);
+          reelBox.appendChild(column);
+          return { ...plan, column, wrapper, strip, cells, itemHeight, viewHeight, last: plan.from, done: false };
+        });
+        return { machine, reels };
+      }
+
+      // 依目前位置移動條帶，並讓中央附近的數字呈現圓筒弧度
+      function drawReel(reel, pos) {
+        reel.strip.style.transform = `translateY(${(reel.viewHeight - reel.itemHeight) / 2 - pos * reel.itemHeight}px)`;
+        const speed = Math.abs(pos - reel.last);
+        reel.strip.style.filter = speed > 0.08 ? `blur(${Math.min(3.5, speed * 9).toFixed(1)}px)` : '';
+        const center = Math.round(pos);
+        for (let i = center - 3; i <= center + 3; i++) {
+          const cell = reel.cells[i];
+          if (!cell) continue;
+          const d = Math.max(-1.6, Math.min(1.6, i - pos));
+          cell.style.transform = `perspective(500px) rotateX(${-d * 34}deg) scale(${1 - Math.abs(d) * 0.12})`;
+          cell.style.opacity = String(1 - Math.min(0.55, Math.abs(d) * 0.4));
+        }
+        reel.last = pos;
+      }
+
+      function runSlotAnimation(available, finalResults) {
+        return new Promise((resolve) => {
+          if (el.emptyResultState) el.emptyResultState.classList.add('hidden');
+          if (!el.resultCards || finalResults.length === 0) return resolve();
+          el.resultCards.classList.remove('hidden');
+          el.resultCards.innerHTML = '';
+          const count = finalResults.length;
+          const isSingle = count === 1;
+          // 由左到右依序停輪；最後一支多轉一會兒製造懸念
+          const hold = isSingle ? 0 : Math.min(900, drawMs * 0.25);
+          const step = count > 2 ? Math.min(350, drawMs * 0.35 / (count - 2)) : 0;
+          const plans = finalResults.map((_, idx) => {
+            const isLast = idx === count - 1;
+            const teasing = isLast && !isSingle;
+            const duration = isLast ? drawMs : drawMs - hold - step * (count - 2 - idx);
+            return { ...planReel(duration, teasing || isSingle), duration, teasing };
+          });
+          const { machine, reels } = buildSlotMachine(finalResults, available, plans);
+          const cabinet = machine.querySelector('.slot-cabinet');
+          machine.dataset.results = finalResults.join(',');
+          el.resultCards.appendChild(machine);
+          fitResultBoard(machine, 1.6, 36);
+
+          const startTime = performance.now();
+          let lastTick = 0;
+          let completed = 0;
+
+          function frame(now) {
+            let crossed = false;
+            reels.forEach((reel) => {
+              if (reel.done) return;
+              const pos = slotPosition(Math.max(0, now - startTime), reel);
+              if (Math.round(pos) !== Math.round(reel.last)) crossed = true;
+              drawReel(reel, pos);
+            });
+            // 每有號碼通過中獎線就發出喀噠聲，減速時聲音自然變慢
+            if (crossed && now - lastTick > 70) {
+              sound.tick(520 + Math.random() * 80);
+              lastTick = now;
+            }
+            if (completed < reels.length) requestAnimationFrame(frame);
+          }
+
+          machine.querySelector('.slot-lever').classList.add('is-pulled');
+          sound.lever();
+
+          reels.forEach((reel, idx) => {
+            drawReel(reel, 1);
+            // 撞到卡榫的瞬間：喀一聲、機身下沉
+            setTimeout(() => {
+              sound.clunk();
+              cabinet.classList.remove('is-nudged');
+              void cabinet.offsetWidth; // 重新觸發動畫
+              cabinet.classList.add('is-nudged');
+              const next = reels[idx + 1];
+              if (next && next.teasing) next.wrapper.classList.add('is-teasing');
+            }, reel.duration - reel.bounce);
+            // 用計時器收尾：分頁在背景時 requestAnimationFrame 會暫停
+            setTimeout(() => {
+              reel.done = true;
+              reel.last = reel.to;
+              drawReel(reel, reel.to);
+              reel.wrapper.classList.remove('is-teasing');
+              reel.wrapper.classList.add('animate-lock-glow');
+              completed++;
+              if (completed === reels.length) {
+                machine.classList.add('is-won');
+                setTimeout(resolve, 500);
+              }
+            }, reel.duration);
+          });
+          requestAnimationFrame(frame);
+        });
+      }
+
+      function runFlipAnimation(available, finalResults) {
+        return new Promise((resolve) => {
+          if (el.emptyResultState) el.emptyResultState.classList.add('hidden');
+          if (!el.resultCards) return resolve();
+          el.resultCards.classList.remove('hidden');
+          el.resultCards.innerHTML = '';
+
+          const isSingle = finalResults.length === 1;
+          const cards = finalResults.map((target) => {
+            const outer = document.createElement('div');
+            outer.className = `flip-perspective animate-shuffle ${isSingle ? 'w-56 h-48' : 'w-32 sm:w-36 h-36'}`;
+            const inner = document.createElement('div');
+            inner.className = 'flip-inner';
+
+            const back = document.createElement('div');
+            back.className = 'flip-face bg-gradient-to-br from-indigo-500 to-violet-600 border-2 border-indigo-300/60 shadow-2xl text-white';
+            back.innerHTML = `<span class="text-4xl font-black opacity-90">?</span><span class="text-[11px] font-semibold tracking-widest uppercase mt-1 opacity-75">LUCKY</span>`;
+
+            const front = document.createElement('div');
+            front.className = 'flip-face flip-front bg-white border-2 border-amber-300 shadow-2xl';
+            front.innerHTML = `<span class="font-num font-black text-indigo-700 ${isSingle ? 'text-7xl' : 'text-4xl sm:text-5xl'}">${target}</span>`;
+
+            inner.appendChild(back);
+            inner.appendChild(front);
+            outer.appendChild(inner);
+            el.resultCards.appendChild(outer);
+            return { outer, inner };
+          });
+          fitResultCards(cards.length);
+
+          const tickTimer = setInterval(() => sound.tick(480), 110);
+          const step = Math.min(180, drawMs * 0.4 / cards.length);
+          setTimeout(() => {
+            clearInterval(tickTimer);
+            cards.forEach((c, idx) => {
+              setTimeout(() => {
+                c.outer.classList.remove('animate-shuffle');
+                c.inner.classList.add('is-flipped');
+                sound.lock();
+                if (idx === cards.length - 1) setTimeout(resolve, 860);
+              }, idx * step);
+            });
+          }, Math.max(300, drawMs - 860 - step * (cards.length - 1)));
+        });
+      }
+
+      function runRapidAnimation(available, finalResults) {
+        return new Promise((resolve) => {
+          if (el.emptyResultState) el.emptyResultState.classList.add('hidden');
+          if (!el.resultCards) return resolve();
+          el.resultCards.classList.remove('hidden');
+
+          const isSingle = finalResults.length === 1;
+          const startTime = Date.now();
+          const duration = drawMs;
+
+          const spin = () => {
+            if (Date.now() - startTime >= duration) {
+              sound.lock();
+              resolve();
+            } else {
+              const temp = pickRandomNumbers(available, finalResults.length, true);
+              sound.tick(600 + Math.random() * 200);
+              el.resultCards.innerHTML = '';
+              temp.forEach((n) => {
+                const card = document.createElement('div');
+                card.className = `rounded-2xl bg-white border border-indigo-200 shadow-xl flex items-center justify-center ${isSingle ? 'px-12 py-8 min-w-[230px]' : 'px-5 py-5 min-w-[148px]'}`;
+                card.innerHTML = `<div class="font-num font-black tracking-tight text-indigo-700 rolling-blur ${isSingle ? 'text-7xl sm:text-8xl' : 'text-4xl sm:text-5xl'}">${n}</div>`;
+                el.resultCards.appendChild(card);
+              });
+              // 越接近結束跳得越慢，製造懸念
+              const progress = (Date.now() - startTime) / duration;
+              setTimeout(spin, 45 + 230 * progress ** 3);
+            }
+          };
+          spin();
+        });
+      }
+
+      // 抽獎機：玻璃球槽（canvas 物理模擬）＋出球口＋底座，中獎球疊在正中央
+      function buildBallStage(pool, results) {
+        const board = document.createElement('div');
+        board.className = 'ball-stage';
+        const count = results.length;
+        const size = count <= 1 ? 18 : count <= 3 ? 13 : count <= 8 ? 8 : count <= 15 ? 7.5 : 6;
+        const perRow = count <= 3 ? count : count <= 8 ? 4 : count <= 15 ? 5 : 8;
+        board.style.setProperty('--ball', `${size}rem`);
+        board.innerHTML = '<div class="ball-machine"><div class="ball-chute"></div><div class="ball-globe"><canvas></canvas></div><div class="ball-base">LUCKY BALL</div></div><div class="ball-winners"></div>';
+        const winners = board.querySelector('.ball-winners');
+        winners.style.maxWidth = `${perRow * Math.max(size, 9.5) + perRow}rem`;
+        results.forEach((n) => {
+          const column = document.createElement('div');
+          column.className = 'result-column';
+          const ball = document.createElement('div');
+          ball.className = 'winner-ball font-num';
+          ball.textContent = n;
+          const actions = document.createElement('div');
+          actions.className = 'result-actions';
+          column.append(ball, actions);
+          winners.appendChild(column);
+        });
+        board.dataset.results = results.join(',');
+        board.sim = createBallSim(board.querySelector('canvas'), pool, results);
+        return board;
+      }
+
+      function createBallSim(canvas, pool, results) {
+        const SIZE = 320, R = SIZE / 2 - 5, C = SIZE / 2, r = 22, scale = 3;
+        canvas.width = canvas.height = SIZE * scale;
+        const g = canvas.getContext('2d');
+        g.scale(scale, scale);
+        const colors = ['#e11d48', '#f59e0b', '#059669', '#2563eb', '#7c3aed'];
+        // 球號不重複，中獎號碼一定在球槽裡
+        const others = [...new Set(pool)].filter((n) => !results.includes(n)).sort(() => Math.random() - 0.5);
+        const labels = [...new Set(results), ...others].slice(0, 24).sort(() => Math.random() - 0.5);
+        // 一開始整齊堆在球槽底部
+        const balls = labels.map((label, i) => ({
+          x: C + ((i % 6) - 2.5) * r * 1.9 + Math.random() * 4,
+          y: C + R - r - 8 - Math.floor(i / 6) * r * 1.8,
+          vx: 0, vy: 0, angle: Math.random() * 6.3, spin: 0,
+          color: colors[i % colors.length],
+          label,
+        }));
+
+        function step(dt, blowing) {
+          balls.forEach((b) => {
+            b.vy += 1500 * dt;
+            // 底部中央的鼓風口把球往上吹
+            if (blowing && b.y > C + R * 0.35 && Math.abs(b.x - C) < R * 0.5) {
+              b.vy -= (5200 + Math.random() * 4200) * dt;
+              b.vx += (Math.random() - 0.5) * 5200 * dt;
+            }
+            b.x += b.vx * dt;
+            b.y += b.vy * dt;
+            b.angle += b.spin * dt;
+          });
+          for (let i = 0; i < balls.length; i++) {
+            for (let j = i + 1; j < balls.length; j++) {
+              const a = balls[i], b = balls[j];
+              const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+              if (d >= r * 2 || d === 0) continue;
+              const nx = dx / d, ny = dy / d, push = (r * 2 - d) / 2;
+              a.x -= nx * push; a.y -= ny * push;
+              b.x += nx * push; b.y += ny * push;
+              const closing = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+              if (closing >= 0) continue;
+              const impulse = closing * 0.92;
+              a.vx += nx * impulse; a.vy += ny * impulse;
+              b.vx -= nx * impulse; b.vy -= ny * impulse;
+              const slide = (b.vx - a.vx) * -ny + (b.vy - a.vy) * nx;
+              a.spin += slide * 0.01; b.spin += slide * 0.01;
+            }
+          }
+          balls.forEach((b) => {
+            const dx = b.x - C, dy = b.y - C, d = Math.hypot(dx, dy);
+            if (d <= R - r) return;
+            const nx = dx / d, ny = dy / d;
+            b.x = C + nx * (R - r); b.y = C + ny * (R - r);
+            const out = b.vx * nx + b.vy * ny;
+            if (out > 0) { b.vx -= nx * out * 1.75; b.vy -= ny * out * 1.75; }
+            // 貼著玻璃滾動，並受一點摩擦
+            const along = b.vx * -ny + b.vy * nx;
+            b.spin = -along / r;
+            b.vx *= 0.996; b.vy *= 0.996;
+          });
+        }
+
+        function draw() {
+          g.clearRect(0, 0, SIZE, SIZE);
+          balls.forEach((b) => {
+            g.save();
+            g.translate(b.x, b.y);
+            const body = g.createRadialGradient(-r * 0.35, -r * 0.4, 2, 0, 0, r);
+            body.addColorStop(0, '#ffffff');
+            body.addColorStop(0.28, b.color);
+            body.addColorStop(1, '#1f1235');
+            g.fillStyle = body;
+            g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill();
+            // 號碼白底跟著球轉，反光固定在左上
+            g.rotate(b.angle);
+            g.fillStyle = '#fff';
+            g.beginPath(); g.arc(0, 0, r * 0.56, 0, Math.PI * 2); g.fill();
+            g.fillStyle = '#1e1b4b';
+            g.font = `900 ${String(b.label).length > 2 ? 10 : 13}px sans-serif`;
+            g.textAlign = 'center'; g.textBaseline = 'middle';
+            g.fillText(b.label, 0, 1);
+            g.rotate(-b.angle);
+            g.fillStyle = 'rgba(255, 255, 255, 0.55)';
+            g.beginPath(); g.ellipse(-r * 0.4, -r * 0.55, r * 0.26, r * 0.14, -0.6, 0, Math.PI * 2); g.fill();
+            g.restore();
+          });
+        }
+
+        let blowing = false, last = 0, stopAt = Infinity, onHit = null;
+        function frame(now) {
+          const dt = Math.min(0.033, (now - last) / 1000 || 0.016);
+          last = now;
+          for (let i = 0; i < 4; i++) step(dt / 4, blowing);
+          draw();
+          if (blowing && onHit && Math.random() < 0.2) onHit();
+          if (canvas.isConnected && now < stopAt) requestAnimationFrame(frame);
+        }
+
+        return {
+          start(hit) { blowing = true; onHit = hit; stopAt = Infinity; last = performance.now(); requestAnimationFrame(frame); },
+          // 停風：球自然落下，幾秒後結束運算
+          stop() { blowing = false; stopAt = performance.now() + 3500; },
+          take(label) { const i = balls.findIndex((b) => String(b.label) === String(label)); if (i >= 0) balls.splice(i, 1); },
+          settle() { for (let i = 0; i < 600; i++) step(1 / 240, false); draw(); },
+        };
+      }
+
+      // 中獎球從出球口飛到定位
+      function launchWinnerBalls(board, gap) {
+        const zoom = Number(el.resultCards.style.zoom) || 1;
+        const chute = board.querySelector('.ball-chute').getBoundingClientRect();
+        board.querySelector('.ball-machine').classList.add('is-dimmed');
+        board.querySelectorAll('.winner-ball').forEach((ball, i) => {
+          const box = ball.getBoundingClientRect();
+          const dx = (chute.left + chute.width / 2 - box.left - box.width / 2) / zoom;
+          const dy = (chute.top + chute.height / 2 - box.top - box.height / 2) / zoom;
+          const from = `translate(${dx}px, ${dy}px) scale(0.2) rotate(-540deg)`;
+          ball.animate([
+            { transform: from, opacity: 0 },
+            { transform: from, opacity: 1, offset: 0.05 },
+            { transform: `translate(${dx * 0.5}px, ${dy - 40}px) scale(0.6) rotate(-270deg)`, opacity: 1, offset: 0.45 },
+            { transform: 'translate(0, 8px) scale(1.08) rotate(0deg)', opacity: 1, offset: 0.82 },
+            { transform: 'translate(0, 0) scale(1) rotate(0deg)', opacity: 1 },
+          ], { duration: 850, delay: i * gap, easing: 'ease-in-out', fill: 'backwards' });
+          ball.style.visibility = 'visible';
+          setTimeout(() => { board.sim.take(ball.textContent); sound.clunk(); }, i * gap);
+        });
+      }
+
+      function runBallAnimation(available, finalResults) {
+        return new Promise((resolve) => {
+          el.emptyResultState.classList.add('hidden');
+          el.resultCards.classList.remove('hidden');
+          el.resultCards.innerHTML = '';
+          const board = buildBallStage(available, finalResults);
+          el.resultCards.appendChild(board);
+          fitResultBoard(board);
+          board.sim.start(() => sound.tick(300 + Math.random() * 500));
+          const gap = Math.min(450, 2000 / finalResults.length);
+          setTimeout(() => {
+            board.sim.stop();
+            launchWinnerBalls(board, gap);
+            setTimeout(resolve, gap * (finalResults.length - 1) + 1100);
+          }, drawMs);
+        });
+      }
+
+      function playRevealEffects() {
+        const stage = el.resultStage;
+        ['reveal-flash', 'reveal-ring'].forEach((cls) => {
+          const fx = document.createElement('div');
+          fx.className = cls;
+          stage.appendChild(fx);
+          setTimeout(() => fx.remove(), 1000);
+        });
+        stage.classList.add('stage-shake');
+        setTimeout(() => stage.classList.remove('stage-shake'), 450);
+        launchConfetti();
+        setTimeout(() => launchConfetti(0.18, 0.55), 250);
+        setTimeout(() => launchConfetti(0.82, 0.55), 450);
+      }
+
+      async function playDrawAnimation(available, finalResults) {
+        el.resultStage.classList.add('is-drawing');
+        fitResultCards(finalResults.length);
+        stopCustomSounds();
+        playCustomSound('draw');
+        try {
+          if (state.animMode === 'slot') {
+            await runSlotAnimation(available, finalResults);
+          } else if (state.animMode === 'flip') {
+            await runFlipAnimation(available, finalResults);
+          } else if (state.animMode === 'balls') {
+            await runBallAnimation(available, finalResults);
+          } else {
+            await runRapidAnimation(available, finalResults);
+          }
+        } finally {
+          el.resultStage.classList.remove('is-drawing');
+        }
+        stopCustomSounds();
+        sound.win();
+        playRevealEffects();
+      }
+
+      // =======================================================================
+      // 12. 核心抽籤與排除重抽流程（try/finally 保護 isDrawing）
+      // =======================================================================
+      async function startDraw(historyNote = '') {
+        if (state.isDrawing) return;
+        if (state.activeTab !== 'stage') switchTab('stage');
+        if (!validateAndUpdateStatus()) {
+          showToast('請先確認抽取範圍與可抽取數量', 'warning');
+          return;
+        }
+
+        const available = getAvailableNumbers();
+        const finalResults = pickRandomNumbers(available, state.count, state.allowRepeat);
+
+        state.isDrawing = true;
+        state.markedForExclude.clear();
+        if (el.btnDraw) el.btnDraw.disabled = true;
+        if (el.btnStageReturnAndRedraw) el.btnStageReturnAndRedraw.disabled = true;
+        if (el.btnExcludeAndRedraw) el.btnExcludeAndRedraw.classList.add('hidden');
+        if (el.redrawHint) el.redrawHint.classList.add('hidden');
+
+        try {
+          await playDrawAnimation(available, finalResults);
+          state.lastResults = finalResults;
+          if (!state.allowRepeat) {
+            finalResults.forEach((n) => state.drawn.add(n));
+          }
+          state.history.unshift({
+            time: getTimeString(),
+            animLabel: ANIM_LABELS[state.animMode] || '老虎機滾輪',
+            numbers: [...finalResults],
+            note: historyNote,
+          });
+          renderResultCards(true);
+        } catch (err) {
+          console.error('抽籤執行錯誤:', err);
+          showToast('抽籤過程發生錯誤，已重設狀態，請再試一次。', 'error');
+        } finally {
+          state.isDrawing = false;
+          syncAllUI();
+        }
+      }
+
+      async function handleExcludeAndRedraw() {
+        if (state.isDrawing || state.lastResults.length === 0) return;
+        const indices = Array.from(state.markedForExclude).sort((a, b) => a - b);
+        if (indices.length === 0) return;
+
+        const toExcludeNums = indices.map((idx) => state.lastResults[idx]);
+        const prevExcluded = new Set(state.excluded);
+        const prevDrawn = new Set(state.drawn);
+        toExcludeNums.forEach((n) => {
+          state.excluded.add(n);
+          state.drawn.delete(n);
+        });
+
+        const keptSet = new Set(state.lastResults.filter((_, i) => !state.markedForExclude.has(i)));
+        const candidates = getAvailableNumbers().filter((n) => state.allowRepeat || !keptSet.has(n));
+
+        // 沒有任何候選號碼時（含允許重複模式）也要擋下，否則動畫永遠不會結束
+        if (candidates.length === 0 || (!state.allowRepeat && candidates.length < indices.length)) {
+          state.excluded = prevExcluded;
+          state.drawn = prevDrawn;
+          syncAllUI();
+          showToast(`可抽取號碼僅剩 ${candidates.length} 個，不足以補抽 ${indices.length} 個！`, 'error');
+          return;
+        }
+
+        const replacements = pickRandomNumbers(candidates, indices.length, state.allowRepeat);
+        state.isDrawing = true;
+        if (el.btnDraw) el.btnDraw.disabled = true;
+        if (el.btnExcludeAndRedraw) el.btnExcludeAndRedraw.classList.add('hidden');
+
+        try {
+          await playDrawAnimation(candidates, replacements);
+          indices.forEach((targetIdx, i) => {
+            const newNum = replacements[i];
+            state.lastResults[targetIdx] = newNum;
+            if (!state.allowRepeat) state.drawn.add(newNum);
+          });
+          state.markedForExclude.clear();
+          state.history.unshift({
+            time: getTimeString(),
+            animLabel: ANIM_LABELS[state.animMode] || '老虎機滾輪',
+            numbers: [...state.lastResults],
+            note: `排除 ${toExcludeNums.join(', ')} 重抽`,
+          });
+          renderResultCards(true);
+          showToast(`已排除 ${toExcludeNums.join(', ')}，並重抽補齊`, 'success');
+        } catch (err) {
+          console.error('重抽錯誤:', err);
+          showToast('重抽過程發生錯誤，已解除鎖定。', 'error');
+        } finally {
+          state.isDrawing = false;
+          syncAllUI();
+        }
+      }
+
+      function returnAllDrawnNumbers(andRedraw = false) {
+        if (state.isDrawing) return;
+        const count = state.drawn.size;
+        if (count === 0) {
+          showToast('目前沒有已抽出的號碼需要加回', 'info');
+          return;
+        }
+        state.drawn.clear();
+        syncAllUI();
+        renderResultCards(false);
+        if (andRedraw) {
+          showToast(`已將 ${count} 個號碼加回可抽取池，立即重新抽籤！`, 'success');
+          startDraw('全部加回並重抽');
+        } else {
+          showToast(`已將 ${count} 個已抽號碼全數加回可抽取池`, 'success');
+        }
+      }
+
+      // =======================================================================
+      // 13. 事件綁定（含 null 安全檢查）
+      // =======================================================================
+      if (el.btnHeaderLogoJump) {
+        el.btnHeaderLogoJump.addEventListener('click', () => {
+          switchTab('settings');
+          if (el.logoSettingsCard) {
+            setTimeout(() => {
+              el.logoSettingsCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              el.logoSettingsCard.classList.add('ring-2', 'ring-indigo-400');
+              setTimeout(() => el.logoSettingsCard.classList.remove('ring-2', 'ring-indigo-400'), 1000);
+            }, 100);
+          }
+        });
+      }
+
+      if (el.btnUploadLogo && el.inputLogoFile) {
+        el.btnUploadLogo.addEventListener('click', () => el.inputLogoFile.click());
+        el.inputLogoFile.addEventListener('change', handleLogoFileChange);
+      }
+
+      if (el.btnRestoreLogo) {
+        el.btnRestoreLogo.addEventListener('click', () => {
+          safeRemoveStorage(LOGO_STORAGE_KEY);
+          logoFitConfig = { ...DEFAULT_LOGO_FIT };
+          saveLogoFitConfig();
+          applyCustomLogo(null);
+          showToast('已恢復預設圖示與預設底色（#5F22A4）', 'info');
+        });
+      }
+
+      el.logoFitBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          logoFitConfig.mode = btn.dataset.logoFit || 'contain';
+          applyLogoFitStyle();
+          saveLogoFitConfig();
+        });
+      });
+
+      if (el.inputLogoScale) {
+        el.inputLogoScale.addEventListener('input', () => {
+          logoFitConfig.scale = parseInt(el.inputLogoScale.value, 10) || 100;
+          if (logoFitConfig.mode !== 'scale') logoFitConfig.mode = 'scale';
+          applyLogoFitStyle();
+          saveLogoFitConfig();
+        });
+      }
+
+      if (el.btnResetLogoFit) {
+        el.btnResetLogoFit.addEventListener('click', () => {
+          logoFitConfig = { ...DEFAULT_LOGO_FIT };
+          applyLogoFitStyle();
+          saveLogoFitConfig();
+          showToast('已重設尺寸與背景色為預設值', 'info');
+        });
+      }
+
+      if (el.inputLogoBgColor) {
+        el.inputLogoBgColor.addEventListener('input', () => {
+          const picked = el.inputLogoBgColor.value.toUpperCase();
+          if (isValidHexColor(picked)) {
+            logoFitConfig.bgColor = picked;
+            applyLogoFitStyle();
+            saveLogoFitConfig();
+          }
+        });
+      }
+
+      if (el.inputLogoBgHex) {
+        el.inputLogoBgHex.addEventListener('input', () => {
+          const raw = el.inputLogoBgHex.value.trim();
+          if (raw === '') {
+            logoFitConfig.bgColor = 'transparent';
+            applyLogoFitStyle();
+            saveLogoFitConfig();
+            return;
+          }
+          const normalized = raw.startsWith('#') ? raw.toUpperCase() : `#${raw.toUpperCase()}`;
+          if (isValidHexColor(normalized)) {
+            logoFitConfig.bgColor = normalized;
+            applyLogoFitStyle();
+            saveLogoFitConfig();
+          }
+        });
+      }
+
+      el.logoBgSwatches.forEach((swatch) => {
+        swatch.addEventListener('click', () => {
+          const targetBg = swatch.dataset.logoBg || 'transparent';
+          logoFitConfig.bgColor = targetBg === 'transparent' ? 'transparent' : targetBg.toUpperCase();
+          applyLogoFitStyle();
+          saveLogoFitConfig();
+        });
+      });
+
+      el.tabButtons.forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
+      el.animModeBtns.forEach((btn) => btn.addEventListener('click', () => setAnimMode(btn.dataset.anim)));
+
+      if (el.btnToggleStageExpand) {
+        el.btnToggleStageExpand.addEventListener('click', () => setStageExpanded(!isStageExpanded, true));
+      }
+      if (el.btnStageZoomOut) {
+        el.btnStageZoomOut.addEventListener('click', () => applyStageZoom(stageZoomPercent - 10));
+      }
+      if (el.btnStageZoomIn) {
+        el.btnStageZoomIn.addEventListener('click', () => applyStageZoom(stageZoomPercent + 10));
+      }
+      if (el.inputStageZoom) {
+        el.inputStageZoom.addEventListener('input', () => applyStageZoom(el.inputStageZoom.value));
+      }
+      if (el.btnStageZoomReset) {
+        el.btnStageZoomReset.addEventListener('click', () => {
+          applyStageZoom(100);
+          showToast('已重設放大比例為 100%', 'info');
+        });
+      }
+      if (el.btnStageZoomHide) {
+        el.btnStageZoomHide.addEventListener('click', () => {
+          setToolbarHidden(true);
+          showToast('已隱藏工具列，點擊右下角可重新顯示', 'info');
+        });
+      }
+      if (el.stageToolbarRestoreBtn) {
+        el.stageToolbarRestoreBtn.addEventListener('click', () => {
+          setToolbarHidden(false);
+        });
+      }
+      if (el.btnStageZoomExit) {
+        el.btnStageZoomExit.addEventListener('click', () => setStageExpanded(false, true));
+      }
+
+      initToolbarDrag();
+
+      if (el.inputMin) {
+        el.inputMin.addEventListener('input', () => {
+          state.min = parseInt(el.inputMin.value, 10);
+          syncAllUI();
+        });
+      }
+      if (el.inputMax) {
+        el.inputMax.addEventListener('input', () => {
+          state.max = parseInt(el.inputMax.value, 10);
+          syncAllUI();
+        });
+      }
+      if (el.inputCount) {
+        el.inputCount.addEventListener('input', () => {
+          const val = parseInt(el.inputCount.value, 10);
+          state.count = Number.isNaN(val) || val < 1 ? 1 : val;
+          syncAllUI();
+        });
+      }
+      if (el.inputCount) {
+        el.inputCount.addEventListener('change', () => { el.inputCount.value = state.count; });
+      }
+      if (el.btnCountMinus && el.inputCount) {
+        el.btnCountMinus.addEventListener('click', () => {
+          if (state.count > 1) {
+            state.count--;
+            el.inputCount.value = state.count;
+            syncAllUI();
+          }
+        });
+      }
+      if (el.btnCountPlus && el.inputCount) {
+        el.btnCountPlus.addEventListener('click', () => {
+          state.count++;
+          el.inputCount.value = state.count;
+          syncAllUI();
+        });
+      }
+      if (el.toggleRepeat) {
+        el.toggleRepeat.addEventListener('change', () => {
+          state.allowRepeat = el.toggleRepeat.checked;
+          syncAllUI();
+        });
+      }
+
+      if (el.btnAddExclude && el.inputExclude) {
+        el.btnAddExclude.addEventListener('click', () => {
+          const raw = el.inputExclude.value.trim();
+          if (!raw) return;
+          const tokens = raw.split(/[\s,，;；、]+/).filter(Boolean);
+          let added = 0;
+          tokens.forEach((t) => {
+            const num = Number(t);
+            if (Number.isInteger(num) && !state.excluded.has(num)) {
+              state.excluded.add(num);
+              state.drawn.delete(num);
+              added++;
+            }
+          });
+          el.inputExclude.value = '';
+          if (added > 0) {
+            syncAllUI();
+            showToast(`已新增 ${added} 個永久排除號碼`, 'success');
+          } else {
+            showToast('沒有偵測到新的有效整數號碼', 'warning');
+          }
+        });
+        el.inputExclude.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            el.btnAddExclude.click();
+          }
+        });
+      }
+
+      if (el.btnClearExcluded) {
+        el.btnClearExcluded.addEventListener('click', () => {
+          if (state.excluded.size === 0) return;
+          state.excluded.clear();
+          state.markedForExclude.clear();
+          syncAllUI();
+          if (!state.isDrawing) renderResultCards(false);
+          showToast('已清除所有手動排除號碼', 'info');
+        });
+      }
+
+      if (el.btnReturnAllDrawn) el.btnReturnAllDrawn.addEventListener('click', () => returnAllDrawnNumbers(false));
+      if (el.btnStageReturnAndRedraw) el.btnStageReturnAndRedraw.addEventListener('click', () => returnAllDrawnNumbers(true));
+
+      if (el.btnDraw) el.btnDraw.addEventListener('click', () => startDraw(''));
+      if (el.btnExcludeAndRedraw) el.btnExcludeAndRedraw.addEventListener('click', handleExcludeAndRedraw);
+
+      document.getElementById('btnClearStageHistory').addEventListener('click', () => {
+        if (!confirm('確定要清除抽籤結果清單嗎？清除後無法復原。')) return;
+        state.history = [];
+        renderHistory();
+        showToast('已清除抽籤結果清單', 'info');
+      });
+
+      if (el.btnClearHistory) {
+        el.btnClearHistory.addEventListener('click', () => {
+          if (!confirm('確定要清空抽籤紀錄嗎？清除後無法復原。')) return;
+          state.history = [];
+          renderHistory();
+          showToast('已清空全部抽籤紀錄', 'info');
+        });
+      }
+
+      // 鍵盤快捷鍵設定事件
+      if (el.toggleHotkeyEnabled) {
+        el.toggleHotkeyEnabled.addEventListener('change', () => {
+          hotkeyConfig.enabled = el.toggleHotkeyEnabled.checked;
+          saveHotkeyConfig();
+          updateHotkeyUI();
+          showToast(hotkeyConfig.enabled ? '已啟用鍵盤觸發抽籤' : '已停用鍵盤觸發抽籤', 'info');
+        });
+      }
+
+      if (el.btnRecordHotkey) {
+        el.btnRecordHotkey.addEventListener('click', () => {
+          isRecordingHotkey = !isRecordingHotkey;
+          updateHotkeyUI();
+          if (isRecordingHotkey) showToast('請按下要綁定的按鍵或組合鍵（按 Esc 取消）', 'info');
+        });
+      }
+
+      if (el.btnResetHotkey) {
+        el.btnResetHotkey.addEventListener('click', () => {
+          isRecordingHotkey = false;
+          hotkeyConfig = { ...DEFAULT_HOTKEY };
+          saveHotkeyConfig();
+          updateHotkeyUI();
+          showToast('已恢復預設快捷鍵：F10', 'success');
+        });
+      }
+
+      if (el.btnClearHotkey) {
+        el.btnClearHotkey.addEventListener('click', () => {
+          isRecordingHotkey = false;
+          hotkeyConfig = {
+            enabled: false,
+            code: '',
+            key: '',
+            ctrl: false,
+            alt: false,
+            shift: false,
+            meta: false,
+            label: '未設定',
+          };
+          saveHotkeyConfig();
+          updateHotkeyUI();
+          showToast('已清除快捷鍵', 'info');
+        });
+      }
+
+      // 使用者以 ESC 等方式退出瀏覽器全螢幕時，同步結束放大模式
+      document.addEventListener('fullscreenchange', () => {
+        if (!document.fullscreenElement && isStageExpanded) setStageExpanded(false, false);
+      });
+
+      // 全域鍵盤監聽
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && isStageExpanded && !isRecordingHotkey) {
+          e.preventDefault();
+          setStageExpanded(false, true);
+          return;
+        }
+
+        if (isRecordingHotkey) {
+          e.preventDefault();
+          e.stopPropagation();
+
+          if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+            isRecordingHotkey = false;
+            updateHotkeyUI();
+            showToast('已取消錄製快捷鍵', 'info');
+            return;
+          }
+
+          if (isModifierOnlyKey(e)) return;
+
+          const newCfg = {
+            enabled: true,
+            code: e.code || '',
+            key: e.key || '',
+            ctrl: Boolean(e.ctrlKey),
+            alt: Boolean(e.altKey),
+            shift: Boolean(e.shiftKey),
+            meta: Boolean(e.metaKey),
+          };
+          newCfg.label = formatHotkeyLabel(newCfg);
+          hotkeyConfig = newCfg;
+          isRecordingHotkey = false;
+          saveHotkeyConfig();
+          updateHotkeyUI();
+          showToast(`已綁定抽籤快捷鍵：${hotkeyConfig.label}`, 'success');
+          return;
+        }
+
+        if (!hotkeyConfig.enabled) return;
+        if (!matchesHotkey(e, hotkeyConfig)) return;
+
+        // 只在可打字的欄位忽略快捷鍵；拉桿、核取方塊取得焦點時仍可抽籤
+        const active = document.activeElement;
+        const tag = active?.tagName;
+        const isTypingField = tag === 'TEXTAREA' || tag === 'SELECT' ||
+          (tag === 'INPUT' && !['range', 'checkbox', 'radio', 'button', 'file', 'color'].includes(active.type));
+        if (isTypingField) return;
+
+        e.preventDefault();
+        // 按住不放產生的重複事件不觸發抽籤
+        if (e.repeat || state.isDrawing) return;
+
+        if (state.activeTab !== 'stage') {
+          switchTab('stage');
+        }
+
+        if (el.btnDraw) {
+          el.btnDraw.classList.remove('btn-key-pressed');
+          void el.btnDraw.offsetWidth;
+          el.btnDraw.classList.add('btn-key-pressed');
+        }
+
+        startDraw('');
+      });
+
+      // =======================================================================
+      // 14. 安全初始化
+      // =======================================================================
+      switchTab('stage');
+      setAnimMode('slot');
+      state.soundEnabled = safeGetStorage('lucky_drawer_sound_v1') !== 'off';
+      el.btnToggleSound.addEventListener('click', () => {
+        state.soundEnabled = !state.soundEnabled;
+        safeSetStorage('lucky_drawer_sound_v1', state.soundEnabled ? 'on' : 'off');
+        updateSoundUI();
+        if (!state.soundEnabled) stopCustomSounds();
+        else if (state.isDrawing) playCustomSound('draw');
+        showToast(state.soundEnabled ? '已開啟音效' : '已靜音', 'info');
+      });
+      updateSoundUI();
+      loadCustomSounds();
+      loadLogoFitConfig();
+      loadSavedLogo();
+      loadHotkeyConfig();
+      loadStageZoom();
+      loadDrawState();
+      const inputDuration = document.getElementById('inputDuration');
+      function applyDuration(sec) {
+        const value = Math.min(15, Math.max(1, Number(sec) || 2));
+        drawMs = value * 1000;
+        inputDuration.value = value;
+        document.getElementById('durationValue').textContent = `${value} 秒`;
+        safeSetStorage('lucky_drawer_duration_v1', String(value));
+      }
+      inputDuration.addEventListener('input', () => applyDuration(inputDuration.value));
+      applyDuration(safeGetStorage('lucky_drawer_duration_v1'));
+      syncAllUI();
+    });
+  </script>
+</body>
+</html>
